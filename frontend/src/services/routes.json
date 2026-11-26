@@ -1,0 +1,447 @@
+[
+  {
+    "key": "POST /tasks/{task_id}/blockers",
+    "name": "create_task_blocker",
+    "role": "all"
+  },
+  {
+    "key": "GET /tasks/{task_id}/blockers",
+    "name": "list_task_blockers",
+    "role": "all"
+  },
+  {
+    "key": "POST /blockers/{blocker_id}/resolve",
+    "name": "resolve_blocker",
+    "role": "all"
+  },
+  {
+    "key": "PATCH /blockers/{blocker_id}/responsible",
+    "name": "reassign_blocker",
+    "role": "manager"
+  },
+  {
+    "key": "POST /projects/{project_id}/blockers",
+    "name": "create_project_blocker",
+    "role": "manager"
+  },
+  {
+    "key": "GET /projects/{project_id}/blockers",
+    "name": "list_project_blockers",
+    "role": "all"
+  },
+  {
+    "key": "POST /projects/{project_id}/comments",
+    "name": "create_project_comment",
+    "role": "all"
+  },
+  {
+    "key": "GET /projects/{project_id}/comments",
+    "name": "list_project_comments",
+    "role": "all"
+  },
+  {
+    "key": "POST /tasks/{task_id}/comments",
+    "name": "create_task_comment",
+    "role": "all"
+  },
+  {
+    "key": "GET /tasks/{task_id}/comments",
+    "name": "list_task_comments",
+    "role": "all"
+  },
+  {
+    "key": "PATCH /comments/{comment_id}",
+    "name": "edit_comment",
+    "role": "all"
+  },
+  {
+    "key": "DELETE /comments/{comment_id}",
+    "name": "delete_comment",
+    "role": "all"
+  },
+  {
+    "key": "POST /users/invitations",
+    "name": "create_account_invitation",
+    "role": "manager"
+  },
+  {
+    "key": "POST /projects/{project_id}/members",
+    "name": "add_project_member",
+    "role": "manager"
+  },
+  {
+    "key": "GET /projects/{project_id}/members",
+    "name": "list_project_members",
+    "role": "all"
+  },
+  {
+    "key": "DELETE /projects/{project_id}/members/{user_id}",
+    "name": "remove_project_member",
+    "role": "manager"
+  },
+  {
+    "key": "GET /projects/{project_id}/progress",
+    "name": "get_project_progress",
+    "role": "all"
+  },
+  {
+    "key": "POST /projects",
+    "name": "create_project",
+    "role": "manager"
+  },
+  {
+    "key": "GET /projects",
+    "name": "list_projects",
+    "role": "all"
+  },
+  {
+    "key": "GET /projects/{project_id}",
+    "name": "get_project",
+    "role": "all"
+  },
+  {
+    "key": "PUT /projects/{project_id}",
+    "name": "update_project",
+    "role": "manager"
+  },
+  {
+    "key": "PATCH /projects/{project_id}/status",
+    "name": "change_project_status",
+    "role": "manager"
+  },
+  {
+    "key": "POST /specialties",
+    "name": "create_specialty",
+    "role": "manager"
+  },
+  {
+    "key": "GET /specialties",
+    "name": "list_specialties",
+    "role": "all"
+  },
+  {
+    "key": "PUT /specialties/{specialty_id}",
+    "name": "rename_specialty",
+    "role": "manager"
+  },
+  {
+    "key": "PATCH /specialties/{specialty_id}/status",
+    "name": "change_specialty_status",
+    "role": "manager"
+  },
+  {
+    "key": "POST /tasks/{parent_task_id}/subtasks",
+    "name": "create_subtask",
+    "role": "senior"
+  },
+  {
+    "key": "GET /tasks/{parent_task_id}/subtasks",
+    "name": "list_subtasks",
+    "role": "all"
+  },
+  {
+    "key": "POST /tasks/{task_id}/reassign",
+    "name": "reassign_task",
+    "role": "manager"
+  },
+  {
+    "key": "GET /tasks/{task_id}/assignments",
+    "name": "get_task_assignment_history",
+    "role": "all"
+  },
+  {
+    "key": "POST /tasks/{task_id}/progress",
+    "name": "update_task_progress",
+    "role": "employee"
+  },
+  {
+    "key": "GET /tasks/{task_id}/progress",
+    "name": "get_task_progress_history",
+    "role": "all"
+  },
+  {
+    "key": "PATCH /tasks/{task_id}/reviewer",
+    "name": "change_subtask_reviewer",
+    "role": "manager"
+  },
+  {
+    "key": "POST /task-submissions/{submission_id}/review",
+    "name": "review_task_submission",
+    "role": "senior"
+  },
+  {
+    "key": "POST /tasks/{task_id}/submit",
+    "name": "submit_task",
+    "role": "employee"
+  },
+  {
+    "key": "GET /tasks/{task_id}/submissions",
+    "name": "get_task_submission_history",
+    "role": "all"
+  },
+  {
+    "key": "POST /projects/{project_id}/tasks",
+    "name": "create_main_task",
+    "role": "manager"
+  },
+  {
+    "key": "GET /projects/{project_id}/tasks",
+    "name": "list_main_tasks",
+    "role": "all"
+  },
+  {
+    "key": "PUT /tasks/{task_id}/details",
+    "name": "update_task_details",
+    "role": "manager"
+  },
+  {
+    "key": "GET /users",
+    "name": "list_users",
+    "role": "manager"
+  },
+  {
+    "key": "POST /users/{user_id}/deactivate",
+    "name": "deactivate_employee",
+    "role": "manager"
+  },
+  {
+    "key": "POST /users/{user_id}/reactivate",
+    "name": "reactivate_employee",
+    "role": "manager"
+  },
+  {
+    "key": "POST /daily-reports/requirements/{requirement_id}/draft",
+    "name": "create_daily_report_draft",
+    "role": "employee"
+  },
+  {
+    "key": "GET /daily-reports/requirements/{requirement_id}",
+    "name": "get_my_daily_report",
+    "role": "employee"
+  },
+  {
+    "key": "PUT /daily-reports/entries/{entry_id}/content",
+    "name": "update_my_draft_entry",
+    "role": "employee"
+  },
+  {
+    "key": "POST /daily-reports/revisions/{revision_id}/entries",
+    "name": "add_my_draft_entry",
+    "role": "employee"
+  },
+  {
+    "key": "DELETE /daily-reports/entries/{entry_id}",
+    "name": "remove_my_draft_entry",
+    "role": "employee"
+  },
+  {
+    "key": "POST /email-jobs/{job_id}/resolution",
+    "name": "resolve_email_job_endpoint",
+    "role": "manager"
+  },
+  {
+    "key": "GET /email-jobs",
+    "name": "get_email_jobs",
+    "role": "manager"
+  },
+  {
+    "key": "POST /holidays",
+    "name": "create_holiday",
+    "role": "manager"
+  },
+  {
+    "key": "GET /holidays",
+    "name": "list_holidays",
+    "role": "all"
+  },
+  {
+    "key": "PATCH /holidays/{holiday_id}",
+    "name": "rename_holiday",
+    "role": "manager"
+  },
+  {
+    "key": "GET /users/{user_id}/invitations",
+    "name": "list_account_invitations_endpoint",
+    "role": "manager"
+  },
+  {
+    "key": "POST /users/{user_id}/invitations/reissue",
+    "name": "reissue_invitation_endpoint",
+    "role": "manager"
+  },
+  {
+    "key": "POST /leaves",
+    "name": "create_leave_request",
+    "role": "employee"
+  },
+  {
+    "key": "POST /leaves/email",
+    "name": "create_email_leave_request",
+    "role": "manager"
+  },
+  {
+    "key": "GET /leaves",
+    "name": "list_leave_requests",
+    "role": "all"
+  },
+  {
+    "key": "GET /leaves/on-date",
+    "name": "list_approved_leaves_on_date",
+    "role": "all"
+  },
+  {
+    "key": "PATCH /leaves/{leave_id}/decision",
+    "name": "decide_leave_request",
+    "role": "manager"
+  },
+  {
+    "key": "POST /leaves/{leave_id}/cancel",
+    "name": "cancel_pending_leave_request",
+    "role": "all"
+  },
+  {
+    "key": "PATCH /leaves/{leave_id}/extend",
+    "name": "extend_leave_request",
+    "role": "manager"
+  },
+  {
+    "key": "GET /notifications",
+    "name": "get_my_notifications",
+    "role": "all"
+  },
+  {
+    "key": "GET /notifications/unread-count",
+    "name": "get_my_unread_notification_count",
+    "role": "all"
+  },
+  {
+    "key": "PATCH /notifications/{notification_id}/read",
+    "name": "mark_notification_read",
+    "role": "all"
+  },
+  {
+    "key": "POST /daily-reports/revisions/{revision_id}/contributions",
+    "name": "add_my_report_contribution",
+    "role": "senior"
+  },
+  {
+    "key": "GET /daily-reports/revisions/{revision_id}/contributions",
+    "name": "get_my_report_contributions",
+    "role": "senior"
+  },
+  {
+    "key": "DELETE /daily-reports/contributions/{contribution_id}",
+    "name": "delete_my_report_contribution",
+    "role": "senior"
+  },
+  {
+    "key": "POST /daily-reports/revisions/{revision_id}/correction",
+    "name": "create_my_report_correction",
+    "role": "employee"
+  },
+  {
+    "key": "GET /daily-reports/submitted",
+    "name": "get_submitted_reports",
+    "role": "all"
+  },
+  {
+    "key": "GET /daily-reports/submitted/{revision_id}",
+    "name": "get_submitted_report",
+    "role": "all"
+  },
+  {
+    "key": "GET /report-requirements/coverage/today",
+    "name": "get_requirement_coverage_today",
+    "role": "manager"
+  },
+  {
+    "key": "POST /report-requirements/users/{user_id}/today",
+    "name": "prepare_today_report_requirement",
+    "role": "manager"
+  },
+  {
+    "key": "GET /report-requirements",
+    "name": "list_report_requirements",
+    "role": "all"
+  },
+  {
+    "key": "POST /report-requirements/users/{user_id}/recover",
+    "name": "recover_historical_report_requirement",
+    "role": "manager"
+  },
+  {
+    "key": "PUT /daily-reports/entries/{entry_id}/reviewer",
+    "name": "assign_general_entry_reviewer",
+    "role": "manager"
+  },
+  {
+    "key": "POST /daily-reports/entries/{entry_id}/reviewer/reassign",
+    "name": "reassign_report_entry_reviewer",
+    "role": "manager"
+  },
+  {
+    "key": "GET /daily-reports/reviewer-assignments/pending",
+    "name": "list_pending_reviewer_assignments",
+    "role": "manager"
+  },
+  {
+    "key": "GET /daily-reports/reviews/pending",
+    "name": "get_my_pending_reviews",
+    "role": "senior"
+  },
+  {
+    "key": "POST /daily-reports/entries/{entry_id}/review",
+    "name": "review_report_entry",
+    "role": "senior"
+  },
+  {
+    "key": "GET /daily-reports/revisions/{revision_id}/reviews",
+    "name": "get_my_report_reviews",
+    "role": "employee"
+  },
+  {
+    "key": "GET /daily-reports/status",
+    "name": "get_employee_report_statuses",
+    "role": "manager"
+  },
+  {
+    "key": "POST /daily-reports/revisions/{revision_id}/submit",
+    "name": "submit_my_daily_report",
+    "role": "employee"
+  },
+  {
+    "key": "POST /tasks/{task_id}/archive",
+    "name": "archive_task_endpoint",
+    "role": "manager"
+  },
+  {
+    "key": "POST /tasks/{task_id}/coverage",
+    "name": "create_coverage_plan",
+    "role": "manager"
+  },
+  {
+    "key": "POST /task-coverages/{coverage_id}/cancel",
+    "name": "cancel_scheduled_coverage",
+    "role": "manager"
+  },
+  {
+    "key": "POST /task-coverages/{coverage_id}/activate",
+    "name": "activate_coverage",
+    "role": "manager"
+  },
+  {
+    "key": "GET /tasks/{task_id}/coverage",
+    "name": "list_task_coverage",
+    "role": "all"
+  },
+  {
+    "key": "POST /task-coverages/{coverage_id}/return",
+    "name": "return_coverage",
+    "role": "manager"
+  },
+  {
+    "key": "PATCH /task-coverages/{coverage_id}/replacement",
+    "name": "change_coverage_replacement",
+    "role": "manager"
+  }
+]

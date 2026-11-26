@@ -1,0 +1,460 @@
+{
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/",
+      "function": "home",
+      "router": "app/routers/core/system.py",
+      "service": "app/services/core/system.py"
+    },
+    {
+      "method": "GET",
+      "path": "/health",
+      "function": "health_check",
+      "router": "app/routers/core/system.py",
+      "service": "app/services/core/system.py"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/login",
+      "function": "login",
+      "router": "app/routers/core/authentication.py",
+      "service": "app/services/core/authentication.py"
+    },
+    {
+      "method": "GET",
+      "path": "/auth/me",
+      "function": "get_my_account",
+      "router": "app/routers/core/authentication.py",
+      "service": "app/services/core/authentication.py"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/logout",
+      "function": "logout",
+      "router": "app/routers/core/authentication.py",
+      "service": "app/services/core/authentication.py"
+    },
+    {
+      "method": "GET",
+      "path": "/auth/manager-check",
+      "function": "manager_access_check",
+      "router": "app/routers/core/authentication.py",
+      "service": "app/services/core/authentication.py"
+    },
+    {
+      "method": "POST",
+      "path": "/specialties",
+      "function": "create_specialty",
+      "router": "app/routers/core/specialties.py",
+      "service": "app/services/core/specialties.py"
+    },
+    {
+      "method": "GET",
+      "path": "/specialties",
+      "function": "list_specialties",
+      "router": "app/routers/core/specialties.py",
+      "service": "app/services/core/specialties.py"
+    },
+    {
+      "method": "PUT",
+      "path": "/specialties/{specialty_id}",
+      "function": "rename_specialty",
+      "router": "app/routers/core/specialties.py",
+      "service": "app/services/core/specialties.py"
+    },
+    {
+      "method": "PATCH",
+      "path": "/specialties/{specialty_id}/status",
+      "function": "change_specialty_status",
+      "router": "app/routers/core/specialties.py",
+      "service": "app/services/core/specialties.py"
+    },
+    {
+      "method": "POST",
+      "path": "/users/invitations",
+      "function": "create_account_invitation",
+      "router": "app/routers/core/invitations.py",
+      "service": "app/services/core/invitations.py"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/accept-invitation",
+      "function": "accept_invitation",
+      "router": "app/routers/core/invitations.py",
+      "service": "app/services/core/invitations.py"
+    },
+    {
+      "method": "GET",
+      "path": "/users",
+      "function": "list_users",
+      "router": "app/routers/core/users.py",
+      "service": "app/services/core/users.py"
+    },
+    {
+      "method": "POST",
+      "path": "/users/{user_id}/deactivate",
+      "function": "deactivate_employee",
+      "router": "app/routers/core/users.py",
+      "service": "app/services/core/users.py"
+    },
+    {
+      "method": "POST",
+      "path": "/users/{user_id}/reactivate",
+      "function": "reactivate_employee",
+      "router": "app/routers/core/users.py",
+      "service": "app/services/core/users.py"
+    },
+    {
+      "method": "POST",
+      "path": "/projects",
+      "function": "create_project",
+      "router": "app/routers/core/projects.py",
+      "service": "app/services/core/projects.py"
+    },
+    {
+      "method": "GET",
+      "path": "/projects",
+      "function": "list_projects",
+      "router": "app/routers/core/projects.py",
+      "service": "app/services/core/projects.py"
+    },
+    {
+      "method": "GET",
+      "path": "/projects/{project_id}",
+      "function": "get_project",
+      "router": "app/routers/core/projects.py",
+      "service": "app/services/core/projects.py"
+    },
+    {
+      "method": "PUT",
+      "path": "/projects/{project_id}",
+      "function": "update_project",
+      "router": "app/routers/core/projects.py",
+      "service": "app/services/core/projects.py"
+    },
+    {
+      "method": "PATCH",
+      "path": "/projects/{project_id}/status",
+      "function": "change_project_status",
+      "router": "app/routers/core/projects.py",
+      "service": "app/services/core/projects.py"
+    },
+    {
+      "method": "POST",
+      "path": "/projects/{project_id}/members",
+      "function": "add_project_member",
+      "router": "app/routers/core/project_memberships.py",
+      "service": "app/services/core/project_memberships.py"
+    },
+    {
+      "method": "GET",
+      "path": "/projects/{project_id}/members",
+      "function": "list_project_members",
+      "router": "app/routers/core/project_memberships.py",
+      "service": "app/services/core/project_memberships.py"
+    },
+    {
+      "method": "DELETE",
+      "path": "/projects/{project_id}/members/{user_id}",
+      "function": "remove_project_member",
+      "router": "app/routers/core/project_memberships.py",
+      "service": "app/services/core/project_memberships.py"
+    },
+    {
+      "method": "POST",
+      "path": "/projects/{project_id}/tasks",
+      "function": "create_main_task",
+      "router": "app/routers/core/tasks.py",
+      "service": "app/services/core/tasks.py"
+    },
+    {
+      "method": "GET",
+      "path": "/projects/{project_id}/tasks",
+      "function": "list_main_tasks",
+      "router": "app/routers/core/tasks.py",
+      "service": "app/services/core/tasks.py"
+    },
+    {
+      "method": "POST",
+      "path": "/tasks/{parent_task_id}/subtasks",
+      "function": "create_subtask",
+      "router": "app/routers/core/subtasks.py",
+      "service": "app/services/core/subtasks.py"
+    },
+    {
+      "method": "GET",
+      "path": "/tasks/{parent_task_id}/subtasks",
+      "function": "list_subtasks",
+      "router": "app/routers/core/subtasks.py",
+      "service": "app/services/core/subtasks.py"
+    },
+    {
+      "method": "POST",
+      "path": "/tasks/{task_id}/progress",
+      "function": "update_task_progress",
+      "router": "app/routers/core/task_progress.py",
+      "service": "app/services/core/task_progress.py"
+    },
+    {
+      "method": "GET",
+      "path": "/tasks/{task_id}/progress",
+      "function": "get_task_progress_history",
+      "router": "app/routers/core/task_progress.py",
+      "service": "app/services/core/task_progress.py"
+    },
+    {
+      "method": "POST",
+      "path": "/tasks/{task_id}/submit",
+      "function": "submit_task",
+      "router": "app/routers/core/task_submissions.py",
+      "service": "app/services/core/task_submissions.py"
+    },
+    {
+      "method": "GET",
+      "path": "/tasks/{task_id}/submissions",
+      "function": "get_task_submission_history",
+      "router": "app/routers/core/task_submissions.py",
+      "service": "app/services/core/task_submissions.py"
+    },
+    {
+      "method": "POST",
+      "path": "/task-submissions/{submission_id}/review",
+      "function": "review_task_submission",
+      "router": "app/routers/core/task_reviews.py",
+      "service": "app/services/core/task_reviews.py"
+    },
+    {
+      "method": "POST",
+      "path": "/tasks/{task_id}/reassign",
+      "function": "reassign_task",
+      "router": "app/routers/core/task_assignments.py",
+      "service": "app/services/core/task_assignments.py"
+    },
+    {
+      "method": "GET",
+      "path": "/tasks/{task_id}/assignments",
+      "function": "get_task_assignment_history",
+      "router": "app/routers/core/task_assignments.py",
+      "service": "app/services/core/task_assignments.py"
+    },
+    {
+      "method": "PATCH",
+      "path": "/tasks/{task_id}/reviewer",
+      "function": "change_subtask_reviewer",
+      "router": "app/routers/core/task_reviewers.py",
+      "service": "app/services/core/task_reviewers.py"
+    },
+    {
+      "method": "GET",
+      "path": "/projects/{project_id}/progress",
+      "function": "get_project_progress",
+      "router": "app/routers/core/project_progress.py",
+      "service": "app/services/core/project_progress.py"
+    },
+    {
+      "method": "POST",
+      "path": "/projects/{project_id}/comments",
+      "function": "create_project_comment",
+      "router": "app/routers/core/comments.py",
+      "service": "app/services/core/comments.py"
+    },
+    {
+      "method": "GET",
+      "path": "/projects/{project_id}/comments",
+      "function": "list_project_comments",
+      "router": "app/routers/core/comments.py",
+      "service": "app/services/core/comments.py"
+    },
+    {
+      "method": "POST",
+      "path": "/tasks/{task_id}/comments",
+      "function": "create_task_comment",
+      "router": "app/routers/core/comments.py",
+      "service": "app/services/core/comments.py"
+    },
+    {
+      "method": "GET",
+      "path": "/tasks/{task_id}/comments",
+      "function": "list_task_comments",
+      "router": "app/routers/core/comments.py",
+      "service": "app/services/core/comments.py"
+    },
+    {
+      "method": "PATCH",
+      "path": "/comments/{comment_id}",
+      "function": "edit_comment",
+      "router": "app/routers/core/comments.py",
+      "service": "app/services/core/comments.py"
+    },
+    {
+      "method": "DELETE",
+      "path": "/comments/{comment_id}",
+      "function": "delete_comment",
+      "router": "app/routers/core/comments.py",
+      "service": "app/services/core/comments.py"
+    },
+    {
+      "method": "POST",
+      "path": "/tasks/{task_id}/blockers",
+      "function": "create_task_blocker",
+      "router": "app/routers/core/blockers.py",
+      "service": "app/services/core/blockers.py"
+    },
+    {
+      "method": "GET",
+      "path": "/tasks/{task_id}/blockers",
+      "function": "list_task_blockers",
+      "router": "app/routers/core/blockers.py",
+      "service": "app/services/core/blockers.py"
+    },
+    {
+      "method": "POST",
+      "path": "/blockers/{blocker_id}/resolve",
+      "function": "resolve_blocker",
+      "router": "app/routers/core/blockers.py",
+      "service": "app/services/core/blockers.py"
+    },
+    {
+      "method": "PATCH",
+      "path": "/blockers/{blocker_id}/responsible",
+      "function": "reassign_blocker",
+      "router": "app/routers/core/blockers.py",
+      "service": "app/services/core/blockers.py"
+    },
+    {
+      "method": "POST",
+      "path": "/projects/{project_id}/blockers",
+      "function": "create_project_blocker",
+      "router": "app/routers/core/blockers.py",
+      "service": "app/services/core/blockers.py"
+    },
+    {
+      "method": "GET",
+      "path": "/projects/{project_id}/blockers",
+      "function": "list_project_blockers",
+      "router": "app/routers/core/blockers.py",
+      "service": "app/services/core/blockers.py"
+    }
+  ],
+  "schemas": {
+    "SpecialtyCreate": "specialties",
+    "SpecialtyUpdate": "specialties",
+    "SpecialtyOut": "specialties",
+    "SpecialtyStatusUpdate": "specialties",
+    "UserInvite": "users",
+    "UserOut": "users",
+    "LoginRequest": "authentication",
+    "InvitationAccept": "invitations",
+    "InvitationOut": "invitations",
+    "InvitationCreateOut": "invitations",
+    "ProjectDetails": "projects",
+    "ProjectCreate": "projects",
+    "ProjectUpdate": "projects",
+    "ProjectStatusUpdate": "projects",
+    "ProjectOut": "projects",
+    "ProjectMembershipCreate": "project_memberships",
+    "ProjectMembershipOut": "project_memberships",
+    "MainTaskCreate": "tasks",
+    "MainTaskOut": "tasks",
+    "SubtaskCreate": "subtasks",
+    "SubtaskOut": "subtasks",
+    "TaskProgressCreate": "task_progress",
+    "TaskProgressOut": "task_progress",
+    "TaskSubmit": "task_submissions",
+    "TaskSubmissionOut": "task_submissions",
+    "TaskSubmissionHistoryOut": "task_submissions",
+    "TaskReviewCreate": "task_reviews",
+    "TaskReviewOut": "task_reviews",
+    "TaskReassign": "task_assignments",
+    "TaskAssignmentOut": "task_assignments",
+    "TaskReviewerUpdate": "task_reviewers",
+    "TaskReviewerOut": "task_reviewers",
+    "ProjectScopeEventOut": "project_progress",
+    "ProjectProgressOut": "project_progress",
+    "CommentCreate": "comments",
+    "CommentUpdate": "comments",
+    "CommentOut": "comments",
+    "BlockerCreate": "blockers",
+    "BlockerResolve": "blockers",
+    "BlockerOut": "blockers",
+    "BlockerReassign": "blockers"
+  },
+  "services": {
+    "home": "system",
+    "health_check": "system",
+    "login": "authentication",
+    "get_my_account": "authentication",
+    "logout": "authentication",
+    "manager_access_check": "authentication",
+    "create_specialty": "specialties",
+    "list_specialties": "specialties",
+    "rename_specialty": "specialties",
+    "change_specialty_status": "specialties",
+    "save_specialty_changes": "specialties",
+    "get_specialty_for_update": "specialties",
+    "create_account_invitation": "invitations",
+    "accept_invitation": "invitations",
+    "list_users": "users",
+    "deactivate_employee": "users",
+    "reactivate_employee": "users",
+    "create_project": "projects",
+    "list_projects": "projects",
+    "get_project": "projects",
+    "update_project": "projects",
+    "change_project_status": "projects",
+    "add_project_member": "project_memberships",
+    "list_project_members": "project_memberships",
+    "remove_project_member": "project_memberships",
+    "create_main_task": "tasks",
+    "list_main_tasks": "tasks",
+    "create_subtask": "subtasks",
+    "list_subtasks": "subtasks",
+    "update_task_progress": "task_progress",
+    "get_task_progress_history": "task_progress",
+    "submit_task": "task_submissions",
+    "get_task_submission_history": "task_submissions",
+    "review_task_submission": "task_reviews",
+    "reassign_task": "task_assignments",
+    "get_task_assignment_history": "task_assignments",
+    "change_subtask_reviewer": "task_reviewers",
+    "get_project_progress": "project_progress",
+    "create_project_comment": "comments",
+    "list_project_comments": "comments",
+    "create_task_comment": "comments",
+    "list_task_comments": "comments",
+    "edit_comment": "comments",
+    "delete_comment": "comments",
+    "get_comment_for_change": "comments",
+    "create_task_blocker": "blockers",
+    "list_task_blockers": "blockers",
+    "resolve_blocker": "blockers",
+    "reassign_blocker": "blockers",
+    "create_project_blocker": "blockers",
+    "list_project_blockers": "blockers",
+    "get_blocker_for_change": "blockers",
+    "open_project_blockers_statement": "project_queries",
+    "get_project_for_comments": "discussion_access",
+    "get_task_for_comments": "discussion_access"
+  },
+  "existing_router_modules": [
+    "app.routers.holidays",
+    "app.routers.leaves",
+    "app.routers.task_coverage",
+    "app.routers.report_requirements",
+    "app.routers.daily_reports",
+    "app.routers.report_reviewers",
+    "app.routers.report_submission",
+    "app.routers.report_reviews",
+    "app.routers.report_corrections",
+    "app.routers.report_contributions",
+    "app.routers.report_feed",
+    "app.routers.report_status",
+    "app.routers.report_requirement_coverage",
+    "app.routers.notifications",
+    "app.routers.email_jobs",
+    "app.routers.email_job_resolution",
+    "app.routers.invitation_reissue",
+    "app.routers.invitation_history"
+  ]
+}

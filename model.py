@@ -1,0 +1,57 @@
+"""Compatibility exports. Table definitions now live in app/models/.
+
+Keep this file so existing services, schemas, and Alembic can import model.
+Do not put duplicate table definitions back in this file.
+"""
+
+from app.models import (
+    Base,
+    UserRole,
+    Seniority,
+    ProjectStatus,
+    TaskPriority,
+    TaskStatus,
+    ReviewDecision,
+    BlockerStatus,
+    RequirementState,
+    ReportType,
+    LeaveType,
+    LeaveSource,
+    LeaveStatus,
+    CoverageStatus,
+    NotificationChannel,
+    DeliveryStatus,
+    JobStatus,
+    Specialty,
+    User,
+    Project,
+    ProjectMembership,
+    Task,
+    TaskSubmission,
+    TaskReview,
+    TaskProgressUpdate,
+    TaskAssignmentHistory,
+    Comment,
+    Blocker,
+    ProjectScopeEvent,
+    ReportRequirement,
+    DailyReport,
+    ReportRevision,
+    ReportEntry,
+    ReportEntryReview,
+    ReportContribution,
+    LeaveRequest,
+    OfficeHoliday,
+    TaskCoverage,
+    Notification,
+    NotificationDelivery,
+    BackgroundJob,
+    AuditEvent,
+    AccountInvitation,
+    AuthSession,
+    PasswordResetToken,
+    MFACredential,
+    MFARecoveryCode,
+)
+
+__all__ = ['Base', 'UserRole', 'Seniority', 'ProjectStatus', 'TaskPriority', 'TaskStatus', 'ReviewDecision', 'BlockerStatus', 'RequirementState', 'ReportType', 'LeaveType', 'LeaveSource', 'LeaveStatus', 'CoverageStatus', 'NotificationChannel', 'DeliveryStatus', 'JobStatus', 'Specialty', 'User', 'Project', 'ProjectMembership', 'Task', 'TaskSubmission', 'TaskReview', 'TaskProgressUpdate', 'TaskAssignmentHistory', 'Comment', 'Blocker', 'ProjectScopeEvent', 'ReportRequirement', 'DailyReport', 'ReportRevision', 'ReportEntry', 'ReportEntryReview', 'ReportContribution', 'LeaveRequest', 'OfficeHoliday', 'TaskCoverage', 'Notification', 'NotificationDelivery', 'BackgroundJob', 'AuditEvent', 'AccountInvitation', 'AuthSession', 'PasswordResetToken', 'MFACredential', 'MFARecoveryCode']

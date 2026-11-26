@@ -1,0 +1,159 @@
+# ============================================================
+# ENVIRONMENT VARIABLES AND SECRETS
+# ============================================================
+
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+service-account*.json
+
+
+# ============================================================
+# PYTHON VIRTUAL ENVIRONMENTS
+# ============================================================
+
+.venv/
+venv/
+env/
+ENV/
+
+
+# ============================================================
+# PYTHON CACHE AND BUILD OUTPUT
+# ============================================================
+
+__pycache__/
+*.py[cod]
+*$py.class
+
+build/
+dist/
+*.egg-info/
+.eggs/
+*.egg
+pip-wheel-metadata/
+
+
+# ============================================================
+# TESTING, COVERAGE, AND TYPE-CHECKING CACHE
+# ============================================================
+
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pytype/
+.tox/
+.nox/
+
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+coverage/
+junit.xml
+
+.hypothesis/
+.cache/
+
+
+# ============================================================
+# FRONTEND: NODE, VITE, TYPESCRIPT
+# Applies to frontend/ and other nested directories.
+# ============================================================
+
+node_modules/
+.vite/
+.vite-temp/
+*.tsbuildinfo
+
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+playwright-report/
+test-results/
+
+
+# ============================================================
+# LOGS AND LOCAL RUNTIME FILES
+# ============================================================
+
+*.log
+*.pid
+*.pid.lock
+
+logs/
+tmp/
+temp/
+
+
+# ============================================================
+# LOCAL DATABASES AND DATABASE BACKUPS
+# Keep SQL migrations and SQL source files tracked.
+# ============================================================
+
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite3-journal
+
+/backups/
+/database_backups/
+/db_backups/
+
+*.dump
+*.backup
+
+
+# ============================================================
+# LOCAL USER UPLOADS
+# Do not ignore frontend/public/ or source assets.
+# ============================================================
+
+/uploads/
+/media/
+/private_uploads/
+
+
+# ============================================================
+# EDITOR AND OPERATING SYSTEM FILES
+# ============================================================
+
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+.DS_Store
+.AppleDouble
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+
+# ============================================================
+# KEEP THESE FILES IN GIT
+# These comments document files that should remain tracked.
+# ============================================================
+
+# requirements.txt
+# pyproject.toml
+# alembic.ini
+# migrations/
+# tests/
+# frontend/package.json
+# frontend/package-lock.json
+# frontend/src/
+# frontend/public/
+# .env.example
+# backend_structure_manifest.json
