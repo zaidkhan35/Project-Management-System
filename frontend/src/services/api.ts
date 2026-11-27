@@ -1,3 +1,4 @@
+import { directoryPeople } from "./directory";
 import type { Row, User, Project, Task, Workspace, Spec } from "./types";
 export const previewMode = import.meta.env.VITE_PREVIEW_MODE === "true";
 export class ApiError extends Error {
@@ -124,7 +125,7 @@ export async function workspace(
     all<Project>("/projects?include_archived=true", signal),
     user.role === "admin_manager" || previewMode
       ? all<User>("/users", signal)
-      : Promise.resolve([user]),
+      : directoryPeople(signal),
     all("/specialties", signal),
   ]);
   const visible = projects.filter((p) => p.status !== "archived");
@@ -141,9 +142,9 @@ export async function workspace(
     projects,
     people,
     specialties,
-    tasks: [...mains, ...children],
+    tasks: [...new Map([...mains, ...children].map((t) => [t.id, t])).values()],
     memberships: membershipGroups.flat(),
-    directoryAvailable: user.role === "admin_manager" || previewMode,
+    directoryAvailable: true,
   };
 }
 export const perform = (method: string, path: string, body?: unknown) =>

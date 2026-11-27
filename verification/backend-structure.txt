@@ -1,0 +1,10 @@
+Checking application: /workspace/scratch/bf271242ebe2/current-project/main.py
+PASS: inspected 102 registered FastAPI HTTP operations.
+PASS: no duplicate HTTP method/path registrations.
+PASS: all 57 explicitly required endpoints are registered and documented.
+PASS: all schema-visible FastAPI HTTP operations appear in OpenAPI.
+PASS: all 41 schema compatibility exports work.
+PASS: all manifest-listed service modules import.
+PASS: SQLAlchemy relationships configure.
+Scope: checks actual registrations plus explicitly required endpoints. An unregistered feature absent from the required list cannot be detected.
+No API endpoints were called, and this verifier did not explicitly send emails, write to the database, or run migrations.

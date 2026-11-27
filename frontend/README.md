@@ -1,3 +1,7 @@
+# Current UX update
+
+Read ../README_START_HERE.md for installation and ../UX_AUDIT_AND_VERIFICATION.md for current behavior, tests and remaining backend needs. The notes below describe the original frontend scaffold; the root update guide takes precedence.
+
 # Orbit · Office PMS frontend
 
 A replacement React + TypeScript frontend for your existing FastAPI application. No backend files, database records, migrations, permissions, or endpoint definitions are changed by this package.

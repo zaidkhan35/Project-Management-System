@@ -148,7 +148,7 @@ describe("Actual app screens with sample API data", () => {
     localStorage.setItem("orbit-preview-role", '"junior"');
     mount("/reports");
     expect(
-      await screen.findByRole("heading", { name: /Your report/ }),
+      await screen.findByRole("heading", { name: /Continue draft/ }),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("tab", { name: "Today’s setup" }),

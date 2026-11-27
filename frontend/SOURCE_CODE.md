@@ -1,49 +1,6 @@
-# Office PMS frontend — complete source
+# Orbit frontend source — Round 2
 
-See README.md for setup, architecture and API limitations. Generated route metadata, preview OpenAPI JSON, and the dependency lockfile are included as separate files in the ZIP.
-
-## index.html
-
-```html
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#111118" />
-    <title>Orbit · Office PMS</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
-</html>
-
-```
-
-## playwright.config.ts
-
-```typescript
-import { defineConfig, devices } from "@playwright/test";
-export default defineConfig({
-  testDir: "./tests/browser",
-  use: { baseURL: "http://localhost:5175", trace: "retain-on-failure" },
-  webServer: {
-    command: "npm run dev -- --port 5175",
-    url: "http://localhost:5175",
-    reuseExistingServer: false,
-    env: { VITE_PREVIEW_MODE: "true" },
-  },
-  projects: [
-    { name: "desktop", use: { ...devices["Desktop Chrome"] } },
-    {
-      name: "mobile",
-      use: { ...devices["iPhone 13"], defaultBrowserType: "chromium" },
-    },
-  ],
-});
-
-```
+Generated from this package. Runnable files remain under src/.
 
 ## src/App.tsx
 
@@ -190,6 +147,35 @@ function Application() {
     );
   const operations = catalog(spec.data).filter((op) => canUse(op, user.data!));
   function open(name: string, context: Row = {}, prefill: Row = {}) {
+    if (name === "get_project_progress") {
+      navigate(
+        context.project_id
+          ? `/projects/${context.project_id}?section=history`
+          : "/projects",
+      );
+      return;
+    }
+    if (
+      [
+        "get_task_assignment_history",
+        "get_task_progress_history",
+        "get_task_submission_history",
+      ].includes(name)
+    ) {
+      const task = data.data?.tasks.find(
+        (t) => t.id === Number(context.task_id),
+      );
+      navigate(
+        task
+          ? `/projects/${task.project_id}/tasks/${task.id}?tab=history`
+          : "/tasks",
+      );
+      return;
+    }
+    if (name === "create_daily_report_draft" && !context.requirement_id) {
+      navigate("/reports");
+      return;
+    }
     const op = operations.find((o) => o.name === name);
     if (!op) {
       toast(
@@ -225,7 +211,7 @@ function Application() {
     person: (id?: number) =>
       id
         ? (data.data!.people.find((p) => p.id === id)?.full_name ??
-          "Name unavailable to this account")
+          "Unknown user")
         : "Unassigned",
     project: (id?: number) =>
       id
@@ -255,7 +241,7 @@ function Application() {
           <Route index element={<Dashboard />} />
           <Route path="tasks" element={<Tasks />} />
           <Route path="projects" element={<Projects />} />
-          <Route path="projects/:projectId" element={<Projects />} />
+          <Route path="projects/:projectId/*" element={<Projects />} />
           <Route path="team" element={<Team />} />
           <Route path="reports" element={<Reports />} />
           <Route path="calendar" element={<CalendarPage />} />
@@ -312,6 +298,7 @@ export default function App() {
 ## src/components/ActionDrawer.tsx
 
 ```tsx
+import { useNavigate } from "react-router-dom";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm, Controller } from "react-hook-form";
 import { useQuery } from "@tanstack/react-query";
@@ -350,6 +337,9 @@ function NamedPicker({
       values.task_id,
       values.user_id,
       values.revision_id,
+      values.requirement_id,
+      values.work_date,
+      values.__work_date,
       a.data.user.id,
     ],
     queryFn: ({ signal }) =>
@@ -388,9 +378,21 @@ function NamedPicker({
         onCreate={create}
         createLabel={`Create ${name === "project_id" ? "project" : "specialty"}`}
       />
+      {query.error && (
+        <button
+          type="button"
+          className="text-button"
+          onClick={() => query.refetch()}
+        >
+          Retry loading choices
+        </button>
+      )}
       {!query.isPending && !query.data?.length && !query.error && (
         <small className="notice">
           No available {human(name.replace(/_id$/, "")).toLowerCase()} options.
+          {name === "task_id" && /report|draft_entry/.test(operation.name)
+            ? " No eligible active tasks were found at this reporting date’s ownership checkpoint. Check the date or ask your manager to verify assignment history. Archived historical work needs a backend eligibility source."
+            : ""}
           {!a.data.directoryAvailable &&
           /assignee|reviewer|replacement|responsible/.test(name)
             ? " The API does not expose an employee directory to your role. A manager can perform the assignment; preview mode contains sample choices."
@@ -632,6 +634,7 @@ export function ActionDrawer({
 }) {
   const a = useApp();
   const toast = useToast();
+  const navigate = useNavigate();
   const saving = useRef(false);
   const [busy, setBusy] = useState(false),
     [result, setResult] = useState<any>(),
@@ -667,6 +670,34 @@ export function ActionDrawer({
   }, [operation.key]);
   const form = useForm<Row>({ defaultValues: initial, mode: "onChange" });
   const values = form.watch();
+  const creatingReport = operation.name === "create_daily_report_draft";
+  const requirementId = values.params?.requirement_id ?? context.requirement_id;
+  const existing = useQuery({
+    queryKey: ["existing-report-check", a.data.user.id, requirementId],
+    enabled: creatingReport && !!requirementId,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      try {
+        return await request(
+          `/daily-reports/requirements/${requirementId}`,
+          "GET",
+          undefined,
+          signal,
+        );
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return null;
+        throw e;
+      }
+    },
+  });
+  const openExisting = () => {
+    close();
+    a.refresh();
+    navigate(
+      `/reports${context.__work_date ? `?date=${context.__work_date}` : ""}`,
+    );
+  };
+
   function prepare(v: Row) {
     let path = operation.path;
     const query = new URLSearchParams();
@@ -705,6 +736,36 @@ export function ActionDrawer({
     try {
       const p = prepare(v);
       setBusy(true);
+      if (creatingReport) {
+        const check = await existing.refetch();
+        if (check.error) throw check.error;
+        if (check.data) return;
+      }
+      if (creatingReport || operation.name === "add_my_draft_entry") {
+        const entries = creatingReport ? (p.body?.entries ?? []) : [p.body];
+        const selectedTasks = entries.filter((e: Row) => e.task_id);
+        if (selectedTasks.length) {
+          const eligible = await choicesFor(
+            "task_id",
+            { ...context, ...v.params, ...v.body },
+            a.data,
+            operation,
+          );
+          if (
+            selectedTasks.some(
+              (e: Row) => !eligible.some((o) => o.value === String(e.task_id)),
+            )
+          )
+            throw new Error(
+              "An assignment changed or is unavailable for this reporting day. Reopen the task picker and choose eligible work.",
+            );
+        }
+      }
+      if (
+        operation.method === "DELETE" &&
+        !window.confirm("Remove this record? This cannot be undone here.")
+      )
+        return;
       const data =
         operation.method === "GET" &&
         operation.parameters.some((x) => x.name === "offset")
@@ -721,6 +782,13 @@ export function ActionDrawer({
         );
       }
     } catch (e) {
+      if (creatingReport && e instanceof ApiError && e.status === 409) {
+        const check = await existing.refetch();
+        if (check.data) {
+          setError("");
+          return;
+        }
+      }
       setError(errorText(e));
       if (e instanceof ApiError)
         for (const [k, v] of Object.entries(e.fields))
@@ -749,7 +817,27 @@ export function ActionDrawer({
           <RecordDetails value={context.__preview} />
         </section>
       )}
-      <form onSubmit={form.handleSubmit(execute)}>
+      {creatingReport && existing.data && (
+        <section className="notice">
+          <h3>You already have a report for this day</h3>
+          <p>
+            One daily report contains all your work updates. Continue the
+            existing draft or view its submitted version.
+          </p>
+          <button className="button primary" onClick={openExisting}>
+            {existing.data.revision?.submitted_at
+              ? "View submitted report"
+              : "Continue draft"}
+          </button>
+        </section>
+      )}
+      {creatingReport && existing.error && (
+        <ErrorState error={existing.error} retry={() => existing.refetch()} />
+      )}
+      <form
+        hidden={creatingReport && !!existing.data}
+        onSubmit={form.handleSubmit(execute)}
+      >
         <fieldset disabled={busy}>
           {params
             .filter((p) => context[p.name] === undefined)
@@ -799,7 +887,12 @@ export function ActionDrawer({
               {validation.error.issues[0].message}
             </p>
           )}
-          {error && <ErrorState error={error} />}
+          {error && (
+            <p role="alert" className="field-error">
+              {error} Your input is preserved. Review it and try again, or
+              cancel to return.
+            </p>
+          )}
           <div className="drawer-actions">
             <button
               type="button"
@@ -817,7 +910,16 @@ export function ActionDrawer({
             </button>
             <button
               className="button primary"
-              disabled={busy || !validation.success}
+              disabled={
+                busy ||
+                !validation.success ||
+                (creatingReport &&
+                  (!requirementId ||
+                    existing.isPending ||
+                    existing.isFetching ||
+                    !!existing.error ||
+                    !!existing.data))
+              }
             >
               {busy ? <Spinner /> : null}
               {operation.method === "GET"
@@ -829,6 +931,11 @@ export function ActionDrawer({
           </div>
         </fieldset>
       </form>
+      {creatingReport && result && (
+        <button className="button primary" onClick={openExisting}>
+          Continue draft in My reports
+        </button>
+      )}
       {result !== undefined && (
         <section className="result-section">
           <h3>
@@ -846,6 +953,7 @@ export function ActionDrawer({
 ## src/components/AppShell.tsx
 
 ```tsx
+import { NotificationBell } from "./NotificationBell";
 import { useEffect, useState } from "react";
 import {
   Link,
@@ -856,7 +964,6 @@ import {
 } from "react-router-dom";
 import { Command } from "cmdk";
 import {
-  Bell,
   CalendarDays,
   ChevronDown,
   ChevronLeft,
@@ -881,7 +988,7 @@ import {
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useApp } from "../lib/context";
-import { all, previewMode } from "../services/api";
+import { all, previewMode, request } from "../services/api";
 import { remember, storage, today } from "../lib/utils";
 import { Avatar, Modal, useToast } from "./ui";
 const nav = [
@@ -911,14 +1018,15 @@ export default function AppShell({
     [command, setCommand] = useState(false),
     [profile, setProfile] = useState(false),
     [workspace, setWorkspace] = useState(false);
+  const unreadQuery = useQuery({
+    queryKey: ["notification-count", a.data.user.id],
+    queryFn: () => request("/notifications/unread-count"),
+    refetchInterval: 30000,
+  });
+  const unread = unreadQuery.data?.unread_count ?? 0;
   const [recent, setRecent] = useState<string[]>(
     storage(`orbit-recent:${a.data.user.id}`, []),
   );
-  const notifications = useQuery({
-    queryKey: ["notifications", a.data.user.id],
-    queryFn: ({ signal }) => all("/notifications", signal),
-  });
-  const unread = notifications.data?.filter((n) => !n.read_at).length ?? 0;
   useEffect(() => {
     function handle(e: KeyboardEvent) {
       const target = e.target as HTMLElement;
@@ -952,7 +1060,13 @@ export default function AppShell({
     { name: "New project", action: "create_project" },
     { name: "Create task", action: "create_main_task" },
     { name: "Invite teammate", action: "create_account_invitation" },
-    { name: "Write my report", path: "/reports" },
+    {
+      name:
+        a.data.user.role === "admin_manager"
+          ? "Reporting controls"
+          : "Open my report",
+      path: "/reports",
+    },
     { name: "Request leave", action: "create_leave_request" },
   ].filter(
     (item) => !item.action || a.operations.some((o) => o.name === item.action),
@@ -1018,13 +1132,25 @@ export default function AppShell({
           .filter((p) => p.status === "active")
           .slice(0, 4)
           .map((p, i) => (
-            <details key={p.id}>
+            <details
+              key={p.id}
+              open={
+                location.pathname.startsWith(`/projects/${p.id}/`) ||
+                location.pathname === `/projects/${p.id}`
+              }
+              className={
+                location.pathname === `/projects/${p.id}` ||
+                location.pathname.startsWith(`/projects/${p.id}/`)
+                  ? "active-project"
+                  : ""
+              }
+            >
               <summary>
                 <i className={`project-dot color-${i % 4}`} />
                 <span>{p.name}</span>
               </summary>
               <Link to={`/projects/${p.id}`}>Overview</Link>
-              <Link to={`/tasks?project=${p.id}`}>Tasks</Link>
+              <Link to={`/projects/${p.id}?section=tasks`}>Tasks</Link>
             </details>
           ))}
       </div>
@@ -1115,14 +1241,7 @@ export default function AppShell({
             >
               {theme === "dark" ? <Sun size={19} /> : <Moon size={19} />}
             </button>
-            <Link
-              className="icon-button bell"
-              aria-label={`Notifications, ${unread} unread`}
-              to="/inbox"
-            >
-              <Bell size={20} />
-              {unread > 0 && <i />}
-            </Link>
+            <NotificationBell />
             <button
               className="unstyled"
               onClick={() => setProfile(true)}
@@ -1296,6 +1415,251 @@ export default function AppShell({
         </Command>
       </Modal>
     </div>
+  );
+}
+
+```
+
+## src/components/BlockerSection.tsx
+
+```tsx
+import { useEffect } from "react";
+import { ResolveBlocker } from "./ResolveBlocker";
+import { useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { all } from "../services/api";
+import { useApp } from "../lib/context";
+import { dateLabel } from "../lib/utils";
+import { EmptyState, ErrorState, Skeleton, StatusPill } from "./ui";
+export function BlockerSection({
+  kind,
+  id,
+  readOnly = false,
+}: {
+  kind: "tasks" | "projects";
+  id: number;
+  readOnly?: boolean;
+}) {
+  const [params] = useSearchParams();
+  const a = useApp(),
+    manager = a.data.user.role === "admin_manager";
+  const q = useQuery({
+    queryKey: ["blockers", a.data.user.id, kind, id],
+    queryFn: ({ signal }) => all(`/${kind}/${id}/blockers`, signal),
+    retry: false,
+  });
+  useEffect(() => {
+    if (q.data && params.get("blocker"))
+      document
+        .getElementById(`blocker-${params.get("blocker")}`)
+        ?.scrollIntoView({ block: "nearest" });
+  }, [q.data, params.get("blocker")]);
+  if (q.isPending) return <Skeleton />;
+  if (q.error) return <ErrorState error={q.error} retry={() => q.refetch()} />;
+  const context = kind === "tasks" ? { task_id: id } : { project_id: id };
+  return (
+    <section>
+      <div className="section-heading">
+        <h2>Blockers ({q.data.length})</h2>
+        {!readOnly && (kind === "tasks" || manager) && (
+          <button
+            className="button primary"
+            onClick={() =>
+              a.open(
+                kind === "tasks"
+                  ? "create_task_blocker"
+                  : "create_project_blocker",
+                context,
+              )
+            }
+          >
+            Report blocker
+          </button>
+        )}
+      </div>
+      <p>
+        A blocker records a problem preventing progress. Resolving it does not
+        complete the task.
+      </p>
+      {!q.data.length && (
+        <EmptyState
+          title="No blockers reported"
+          description="Report a problem here when work needs help."
+        />
+      )}
+      {["open", "resolved"].map((status) => (
+        <details
+          key={status}
+          open={
+            status === "open" ||
+            q.data.some(
+              (b) =>
+                String(b.id) === params.get("blocker") && b.status === status,
+            )
+          }
+        >
+          <summary>
+            {status === "open" ? "Open blockers" : "Resolved"} (
+            {q.data.filter((b) => b.status === status).length})
+          </summary>
+          {q.data
+            .filter((b) => b.status === status)
+            .map((b) => (
+              <article
+                className={`report-entry ${String(b.id) === params.get("blocker") ? "highlight-blocker" : ""}`}
+                id={`blocker-${b.id}`}
+                key={b.id}
+              >
+                <StatusPill value={b.status} />
+                <p>{b.description}</p>
+                <small>
+                  Reported by {a.person(b.reported_by)} · Responsible:{" "}
+                  {a.person(b.responsible_user_id)} · Since{" "}
+                  {dateLabel(b.created_at)}
+                </small>
+                {b.resolution_note && <p>{b.resolution_note}</p>}
+                {!readOnly && b.status === "open" && (
+                  <div className="form-actions">
+                    {(manager ||
+                      (b.responsible_user_id === a.data.user.id &&
+                        a.data.user.seniority === "senior")) && (
+                      <ResolveBlocker blocker={b} />
+                    )}
+                    {manager && (
+                      <button
+                        className="button secondary"
+                        onClick={() =>
+                          a.open("reassign_blocker", {
+                            ...context,
+                            blocker_id: b.id,
+                          })
+                        }
+                      >
+                        Change responsible person
+                      </button>
+                    )}
+                  </div>
+                )}
+              </article>
+            ))}
+        </details>
+      ))}
+    </section>
+  );
+}
+
+```
+
+## src/components/BlockingOthers.tsx
+
+```tsx
+import { Link } from "react-router-dom";
+import { useApp } from "../lib/context";
+import {
+  useResponsibleBlockers,
+  notificationLink,
+} from "../services/notifications";
+import { ErrorState, Skeleton } from "./ui";
+import { relativeTime } from "./HistoryTimeline";
+import { ResolveBlocker } from "./ResolveBlocker";
+export function BlockingOthers({ compact = false }: { compact?: boolean }) {
+  const a = useApp(),
+    q = useResponsibleBlockers();
+  if (q.isPending) return compact ? null : <Skeleton count={1} />;
+  if (q.error)
+    return compact ? null : (
+      <ErrorState error={q.error} retry={() => q.refetch()} />
+    );
+  if (compact)
+    return q.data.length ? (
+      <p className="notice blocking-signal">
+        <Link to="/?blocking=me">
+          You are responsible for {q.data.length} open blocker
+          {q.data.length === 1 ? "" : "s"} · Review blocking others →
+        </Link>
+      </p>
+    ) : null;
+  return (
+    <section className="card" id="blocking-others">
+      <h2>
+        Blocking others{" "}
+        <span className="tab-count urgent">{q.data.length}</span>
+      </h2>
+      <p>
+        Work waiting for your help. Resolving a blocker does not complete its
+        task.
+      </p>
+      {!q.data.length && (
+        <p>
+          No open blockers assigned to you.{" "}
+          <Link to="/tasks">View your tasks →</Link>
+        </p>
+      )}
+      {q.data.map((b) => (
+        <article className="report-entry" key={b.id}>
+          <Link
+            to={
+              notificationLink({ ...b, blocker_id: b.id }, a.data.tasks) ??
+              "/projects"
+            }
+          >
+            {b.task_id ? a.task(b.task_id) : a.project(b.project_id)}
+          </Link>
+          <p>{b.description}</p>
+          <small title={new Date(b.created_at).toLocaleString()}>
+            Reported {relativeTime(b.created_at)}
+          </small>
+          <ResolveBlocker blocker={b} />
+        </article>
+      ))}
+    </section>
+  );
+}
+
+```
+
+## src/components/Breadcrumb.tsx
+
+```tsx
+import { Fragment } from "react";
+import { Link } from "react-router-dom";
+export function Breadcrumb({
+  items,
+}: {
+  items: { label: string; to?: string }[];
+}) {
+  const render = (item: (typeof items)[number]) =>
+    item.to ? (
+      <Link to={item.to}>{item.label}</Link>
+    ) : (
+      <span aria-current="page">{item.label}</span>
+    );
+  return (
+    <nav aria-label="Breadcrumb" className="orbit-breadcrumb">
+      <ol>
+        {items.map((item, i) => (
+          <Fragment key={i}>
+            <li
+              className={i > 0 && i < items.length - 2 ? "crumb-middle" : ""}
+              title={item.label}
+            >
+              {i > 0 && <span aria-hidden="true">/</span>}
+              {render(item)}
+            </li>
+            {i === 0 && items.length > 3 && (
+              <li className="crumb-collapse">
+                <details>
+                  <summary aria-label="Show parent pages">…</summary>
+                  {items.slice(1, -2).map((parent, j) => (
+                    <div key={j}>{render(parent)}</div>
+                  ))}
+                </details>
+              </li>
+            )}
+          </Fragment>
+        ))}
+      </ol>
+    </nav>
   );
 }
 
@@ -1529,6 +1893,319 @@ export function ProgressChart({
         ))}
       </details>
     </>
+  );
+}
+
+```
+
+## src/components/CommentSection.tsx
+
+```tsx
+import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { all, ApiError, request } from "../services/api";
+import type { Row } from "../services/types";
+import { useApp } from "../lib/context";
+import { errorText } from "../lib/utils";
+import {
+  Avatar,
+  EmptyState,
+  ErrorState,
+  Modal,
+  Skeleton,
+  useToast,
+} from "./ui";
+export function relativeTime(value: string) {
+  const minutes = Math.round((Date.parse(value) - Date.now()) / 60000);
+  const r = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  return Math.abs(minutes) < 60
+    ? r.format(minutes, "minute")
+    : Math.abs(minutes) < 1440
+      ? r.format(Math.round(minutes / 60), "hour")
+      : r.format(Math.round(minutes / 1440), "day");
+}
+export function CommentSection({
+  kind,
+  id,
+  readOnly = false,
+  onDirty,
+}: {
+  kind: "tasks" | "projects";
+  id: number;
+  readOnly?: boolean;
+  onDirty?: (dirty: boolean) => void;
+}) {
+  const a = useApp(),
+    client = useQueryClient(),
+    toast = useToast();
+  const key = ["discussion", a.data.user.id, kind, id];
+  const query = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => all(`/${kind}/${id}/comments`, signal),
+    retry: false,
+  });
+  const [body, setBody] = useState(""),
+    [editing, setEditing] = useState<number | null>(null),
+    [deleting, setDeleting] = useState<Row | null>(null),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const lock = useRef(false);
+  useEffect(() => {
+    onDirty?.(!!body);
+    return () => onDirty?.(false);
+  }, [body, onDirty]);
+  useEffect(() => {
+    if (!body) return;
+    const guard = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, [body]);
+  async function save() {
+    if (lock.current || !body.trim()) return;
+    lock.current = true;
+    setBusy(true);
+    setError("");
+    await client.cancelQueries({ queryKey: key });
+    const previous = client.getQueryData<Row[]>(key);
+    const text = body.trim();
+    client.setQueryData<Row[]>(key, (old) =>
+      editing
+        ? (old ?? []).map((c) =>
+            c.id === editing ? { ...c, body: text, pending: true } : c,
+          )
+        : [
+            {
+              id: -1,
+              author_id: a.data.user.id,
+              body: text,
+              created_at: new Date().toISOString(),
+              pending: true,
+            },
+            ...(old ?? []),
+          ],
+    );
+    try {
+      await request(
+        editing ? `/comments/${editing}` : `/${kind}/${id}/comments`,
+        editing ? "PATCH" : "POST",
+        { body: text },
+      );
+      setBody("");
+      setEditing(null);
+      toast("Comment saved.");
+    } catch (e) {
+      client.setQueryData(key, previous);
+      setError(
+        `${errorText(e)} Your text is kept below. Check the discussion before retrying.`,
+      );
+    } finally {
+      lock.current = false;
+      setBusy(false);
+      await query.refetch();
+    }
+  }
+  async function remove() {
+    if (lock.current || !deleting) return;
+    lock.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await request(`/comments/${deleting.id}`, "DELETE");
+      setDeleting(null);
+      toast("Comment deleted.");
+      await query.refetch();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+  if (query.isPending) return <Skeleton />;
+  if (query.error)
+    return (
+      <ErrorState
+        error={
+          query.error instanceof ApiError && query.error.status === 403
+            ? "You don't have access to this discussion. Ask the manager to check project membership."
+            : query.error
+        }
+        retry={() => query.refetch()}
+      />
+    );
+  return (
+    <section aria-label="Discussion">
+      <h2>Discussion</h2>
+      <p className="muted">Visible to managers and current project members.</p>
+      {!query.data?.length && (
+        <EmptyState
+          title="No comments yet. Start the discussion."
+          description="Keep updates and questions with this work."
+        />
+      )}
+      {(query.data ?? []).map((c) => (
+        <article className="comment" key={c.id}>
+          <div className="person">
+            <Avatar name={a.person(c.author_id)} size="small" />
+            <strong>{a.person(c.author_id)}</strong>
+          </div>
+          <time
+            dateTime={c.created_at}
+            title={new Date(c.created_at).toLocaleString()}
+          >
+            {relativeTime(c.created_at)}
+          </time>
+          {c.edited_at && <small> · edited</small>}
+          {c.pending && <small role="status"> · Saving…</small>}
+          <p style={{ whiteSpace: "pre-wrap" }}>{c.body}</p>
+          {!readOnly && !c.pending && (
+            <div className="heading-actions">
+              {c.author_id === a.data.user.id && (
+                <button
+                  className="text-button"
+                  onClick={() => {
+                    setEditing(c.id);
+                    setBody(c.body);
+                    setError("");
+                  }}
+                >
+                  Edit
+                </button>
+              )}
+              {(c.author_id === a.data.user.id ||
+                a.data.user.role === "admin_manager") && (
+                <button
+                  className="text-button danger"
+                  onClick={() => {
+                    setDeleting(c);
+                    setError("");
+                  }}
+                >
+                  Delete
+                </button>
+              )}
+            </div>
+          )}
+        </article>
+      ))}
+      {error && (
+        <p role="alert" className="field-error">
+          {error}{" "}
+          <button className="text-button" onClick={() => query.refetch()}>
+            Refresh discussion
+          </button>
+        </p>
+      )}
+      {!readOnly ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          <label className="field">
+            {editing ? "Edit your comment" : "Add a comment"}
+            <textarea
+              required
+              maxLength={2000}
+              value={body}
+              disabled={busy}
+              onChange={(e) => setBody(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  void save();
+                }
+              }}
+            />
+          </label>
+          <small>Ctrl/⌘ + Enter to post · {body.length}/2000</small>
+          <div className="form-actions">
+            {editing && (
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => {
+                  setEditing(null);
+                  setBody("");
+                }}
+              >
+                Cancel edit
+              </button>
+            )}
+            <button className="button primary" disabled={busy || !body.trim()}>
+              {busy ? "Saving…" : editing ? "Save comment" : "Post comment"}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <p className="notice">Archived work is read-only.</p>
+      )}
+      <Modal
+        open={!!deleting}
+        onClose={() => setDeleting(null)}
+        title="Delete this comment?"
+        description="This cannot be undone here."
+        busy={busy}
+      >
+        {error && <p role="alert">{error}</p>}
+        <button
+          className="button danger secondary"
+          disabled={busy}
+          onClick={() => void remove()}
+        >
+          Confirm delete
+        </button>
+      </Modal>
+    </section>
+  );
+}
+
+```
+
+## src/components/CompletionCard.tsx
+
+```tsx
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useApp } from "../lib/context";
+import { Combobox } from "./ui";
+import { ProgressCard } from "./ProgressCard";
+export function CompletionCard() {
+  const a = useApp(),
+    nav = useNavigate(),
+    [project, setProject] = useState("");
+  const projects = a.data.projects.filter((p) => p.status !== "archived");
+  return (
+    <section className="card">
+      <Combobox
+        label="Progress scope"
+        value={project}
+        onChange={setProject}
+        options={[
+          { value: "", label: "All accessible non-archived projects" },
+          ...projects.map((p) => ({ value: String(p.id), label: p.name })),
+        ]}
+      />
+      <ProgressCard
+        projectIds={projects
+          .filter((p) => !project || String(p.id) === project)
+          .map((p) => p.id)}
+        scope={
+          project
+            ? a.project(Number(project))
+            : "Overall · all accessible non-archived projects"
+        }
+        onBlocked={() =>
+          nav(
+            `/tasks?mine=false&blocked=true${project ? "&project=" + project : ""}`,
+          )
+        }
+      />
+    </section>
   );
 }
 
@@ -1812,6 +2489,733 @@ export function DataTable({
 
 ```
 
+## src/components/EmployeeDirectory.tsx
+
+```tsx
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { directory } from "../services/directory";
+import { useApp } from "../lib/context";
+import { human } from "../lib/utils";
+import {
+  Avatar,
+  Combobox,
+  EmptyState,
+  ErrorState,
+  SearchBox,
+  Skeleton,
+  StatCard,
+} from "./ui";
+export function EmployeeDirectory() {
+  const a = useApp();
+  const [search, setSearch] = useState(""),
+    [q, setQ] = useState(""),
+    [specialty, setSpecialty] = useState(""),
+    [level, setLevel] = useState(""),
+    [offset, setOffset] = useState(0);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setQ(search);
+      setOffset(0);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+  const result = useQuery({
+    queryKey: ["directory", a.data.user.id, q, specialty, level, offset],
+    queryFn: ({ signal }) => directory({ q, specialty, level, offset }, signal),
+  });
+  const total = useQuery({
+    queryKey: ["directory-total", a.data.user.id],
+    queryFn: ({ signal }) => directory({}, signal),
+  });
+  function clear() {
+    setSearch("");
+    setQ("");
+    setSpecialty("");
+    setLevel("");
+    setOffset(0);
+  }
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <span className="eyebrow">Good work is a team effort</span>
+          <h1>Team directory</h1>
+          <p>
+            Find colleagues by name, specialty, or level. Contact and account
+            details are private.
+          </p>
+        </div>
+      </div>
+      <div className="stats-grid three">
+        <StatCard
+          label="Team members"
+          value={total.data?.total ?? "—"}
+          detail="People available in the team directory"
+        />
+        <StatCard
+          label="Specialties"
+          value={a.data.specialties.filter((s) => s.is_active).length}
+          detail="Active disciplines"
+        />
+      </div>
+      <section className="card">
+        <div className="filter-row">
+          <SearchBox
+            value={search}
+            onChange={setSearch}
+            placeholder="Search name or specialty…"
+          />
+          <Combobox
+            label="Specialty"
+            value={specialty}
+            onChange={(v) => {
+              setSpecialty(v);
+              setOffset(0);
+            }}
+            options={[
+              { value: "", label: "All specialties" },
+              ...a.data.specialties.map((s) => ({
+                value: String(s.id),
+                label: s.name,
+              })),
+            ]}
+          />
+          <Combobox
+            label="Level"
+            value={level}
+            onChange={(v) => {
+              setLevel(v);
+              setOffset(0);
+            }}
+            options={[
+              { value: "", label: "All levels" },
+              { value: "senior", label: "Senior" },
+              { value: "junior", label: "Junior" },
+            ]}
+          />
+        </div>
+        {result.isPending ? (
+          <Skeleton />
+        ) : result.error ? (
+          <ErrorState error={result.error} retry={() => result.refetch()} />
+        ) : !result.data.items.length ? (
+          <EmptyState
+            title={`No teammates match ${q ? `“${q}”` : "these filters"}`}
+            description="Try a different name, specialty, or level."
+            action={
+              <button className="button secondary" onClick={clear}>
+                Clear filters
+              </button>
+            }
+          />
+        ) : (
+          <>
+            <p role="status">{result.data.total} matching team members</p>
+            <div className="specialty-grid">
+              {result.data.items.map((p) => (
+                <article key={p.id} className="specialty-card">
+                  <div className="person">
+                    <Avatar name={p.full_name} />
+                    <strong>{p.full_name}</strong>
+                  </div>
+                  <p>
+                    {human(p.role)}
+                    {p.seniority ? ` · ${human(p.seniority)}` : ""}
+                  </p>
+                  <small>{p.specialty_name ?? "Management"}</small>
+                </article>
+              ))}
+            </div>
+            <div className="form-actions">
+              <button
+                className="button secondary"
+                disabled={!offset}
+                onClick={() => setOffset(Math.max(0, offset - 20))}
+              >
+                Previous
+              </button>
+              <span>
+                Page {Math.floor(offset / 20) + 1} of{" "}
+                {Math.max(1, Math.ceil(result.data.total / 20))}
+              </span>
+              <button
+                className="button secondary"
+                disabled={offset + 20 >= result.data.total}
+                onClick={() => setOffset(offset + 20)}
+              >
+                Next
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+    </>
+  );
+}
+
+```
+
+## src/components/HistoryTimeline.tsx
+
+```tsx
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useApp } from "../lib/context";
+import { all } from "../services/api";
+import { dateLabel, human } from "../lib/utils";
+import { Avatar, EmptyState, ErrorState, Skeleton } from "./ui";
+import type { Row } from "../services/types";
+export function relativeTime(value: string) {
+  const minutes = Math.max(
+    0,
+    Math.floor((Date.now() - Date.parse(value)) / 60000),
+  );
+  return minutes < 1
+    ? "Just now"
+    : minutes < 60
+      ? `${minutes}m ago`
+      : minutes < 1440
+        ? `${Math.floor(minutes / 60)}h ago`
+        : `${Math.floor(minutes / 1440)}d ago`;
+}
+export function HistoryTimeline({
+  taskId,
+  projectId,
+}: {
+  taskId?: number;
+  projectId?: number;
+}) {
+  const a = useApp(),
+    [filter, setFilter] = useState("all"),
+    [limit, setLimit] = useState(20);
+  const q = useQuery({
+    queryKey: ["timeline", a.data.user.id, taskId, projectId],
+    queryFn: async ({ signal }) => {
+      if (projectId)
+        return (await all(`/projects/${projectId}/scope-history`, signal)).map(
+          (r) => ({
+            ...r,
+            kind: "scope",
+            at: r.created_at,
+            actor: r.changed_by,
+            sentence: human(r.event_type),
+            note: r.reason,
+          }),
+        );
+      const [progress, assignments, submissions] = await Promise.all(
+        ["progress", "assignments", "submissions"].map((kind) =>
+          all(`/tasks/${taskId}/${kind}`, signal),
+        ),
+      );
+      const sorted = [...progress].sort(
+        (a, b) => a.sequence_number - b.sequence_number,
+      );
+      return [
+        ...sorted.map((r, i) => ({
+          ...r,
+          kind: "progress",
+          at: r.changed_at,
+          actor: r.changed_by,
+          sentence: `updated progress to ${r.progress_percent}%.`,
+          delta: i
+            ? `${sorted[i - 1].progress_percent}% → ${r.progress_percent}%`
+            : `Initial progress: ${r.progress_percent}%`,
+          note: r.reason,
+        })),
+        ...assignments.map((r) => ({
+          ...r,
+          kind: "assignments",
+          at: r.changed_at,
+          actor: r.changed_by,
+          sentence: `assigned this task to ${a.person(r.new_assignee)}.`,
+          note: r.reason,
+        })),
+        ...submissions.flatMap((r) => [
+          {
+            ...r,
+            kind: "submissions",
+            at: r.submitted_at,
+            actor: r.submitted_by,
+            sentence: "submitted work.",
+            note: r.submission_note,
+          },
+          ...(r.review
+            ? [
+                {
+                  ...r.review,
+                  kind: "submissions",
+                  at: r.review.reviewed_at,
+                  actor: r.review.reviewer_id,
+                  sentence: `reviewed the submission: ${human(r.review.decision)}.`,
+                  note: r.review.feedback,
+                },
+              ]
+            : []),
+        ]),
+      ];
+    },
+  });
+  const rows = (q.data ?? [])
+    .filter((r: Row) => filter === "all" || r.kind === filter)
+    .sort((a: Row, b: Row) => Date.parse(b.at) - Date.parse(a.at));
+  let date = "";
+  return (
+    <section>
+      <h2>{projectId ? "Progress & scope history" : "Task history"}</h2>
+      {projectId && (
+        <p>
+          Scope events record changes to the work included. Earlier totals were
+          not stored, so historical before-and-after percentages are
+          unavailable.
+        </p>
+      )}
+      {!projectId && (
+        <div className="timeline-filters" aria-label="History filters">
+          {[
+            ["all", "All"],
+            ["progress", "Progress"],
+            ["assignments", "Assignments"],
+            ["submissions", "Submissions & feedback"],
+          ].map(([id, label]) => (
+            <button
+              key={id}
+              className="button secondary"
+              aria-pressed={filter === id}
+              onClick={() => {
+                setFilter(id);
+                setLimit(20);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {q.isPending ? (
+        <Skeleton />
+      ) : q.error ? (
+        <ErrorState error={q.error} retry={() => q.refetch()} />
+      ) : !rows.length ? (
+        <EmptyState
+          title={
+            filter === "all"
+              ? "No history yet"
+              : `No ${filter === "assignments" ? "assignment changes" : filter} yet`
+          }
+          description="Saved activity will appear here."
+          action={
+            <button className="button secondary" onClick={() => q.refetch()}>
+              Refresh history
+            </button>
+          }
+        />
+      ) : (
+        <ol className="history-timeline">
+          {rows.slice(0, limit).map((r: Row, i) => {
+            const label =
+              new Date(r.at).toDateString() === new Date().toDateString()
+                ? "Today"
+                : dateLabel(r.at);
+            const heading = label !== date;
+            date = label;
+            return (
+              <li key={`${r.kind}-${r.id}-${i}`}>
+                {heading && <h3>{label}</h3>}
+                <article>
+                  <Avatar name={a.person(r.actor)} />
+                  <div>
+                    <p>
+                      <strong>{a.person(r.actor)}</strong> {r.sentence}
+                    </p>
+                    <time
+                      dateTime={r.at}
+                      title={new Date(r.at).toLocaleString()}
+                    >
+                      {relativeTime(r.at)}
+                    </time>
+                    {r.delta && <span className="tab-count">{r.delta}</span>}
+                    {r.note && <blockquote>{r.note}</blockquote>}
+                    {r.kind === "submissions" &&
+                      !r.review &&
+                      r.submitted_at && (
+                        <small>
+                          {r.is_late
+                            ? "Submitted after the deadline"
+                            : "Submitted on time"}{" "}
+                          · Review feedback appears as a separate event when
+                          available.
+                        </small>
+                      )}
+                  </div>
+                </article>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      {rows.length > limit && (
+        <button
+          className="button secondary"
+          onClick={() => setLimit((n) => n + 20)}
+        >
+          Load more
+        </button>
+      )}
+    </section>
+  );
+}
+
+```
+
+## src/components/NotificationBell.tsx
+
+```tsx
+import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Bell } from "lucide-react";
+import { Link } from "react-router-dom";
+import { useApp } from "../lib/context";
+import { request } from "../services/api";
+import { Drawer, useToast } from "./ui";
+import { NotificationCenter } from "./NotificationCenter";
+import type { Row } from "../services/types";
+export function NotificationBell() {
+  const a = useApp(),
+    [open, setOpen] = useState(false),
+    toast = useToast(),
+    seen = useRef<number | null>(null);
+  const count = useQuery({
+    queryKey: ["notification-count", a.data.user.id],
+    queryFn: ({ signal }) =>
+      request("/notifications/unread-count", "GET", undefined, signal),
+    refetchInterval: 30000,
+  });
+  const latest = useQuery({
+    queryKey: ["notification-latest", a.data.user.id],
+    queryFn: ({ signal }) =>
+      request<Row[]>(
+        "/notifications?limit=20&offset=0",
+        "GET",
+        undefined,
+        signal,
+      ),
+    refetchInterval: 30000,
+  });
+  useEffect(() => {
+    if (!latest.data) return;
+    const high = Math.max(0, ...latest.data.map((n) => n.id));
+    if (seen.current !== null) {
+      const fresh = latest.data.filter(
+        (n) => n.id > seen.current! && !n.read_at,
+      );
+      if (fresh.length)
+        toast(
+          fresh.length === 1
+            ? fresh[0].message
+            : `${fresh.length} new updates in your inbox.`,
+        );
+    }
+    seen.current = high;
+  }, [latest.data, toast]);
+  const unread = count.data?.unread_count ?? 0;
+  return (
+    <>
+      <button
+        className="icon-button bell"
+        aria-label={`Notifications, ${unread} unread`}
+        onClick={() => setOpen(true)}
+      >
+        <Bell size={20} />
+        {unread > 0 && <span className="tab-count urgent">{unread}</span>}
+      </button>
+      <Drawer
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Notifications"
+        description="Updates intended for you"
+      >
+        <Link to="/inbox" onClick={() => setOpen(false)}>
+          Open full inbox →
+        </Link>
+        <NotificationCenter onNavigate={() => setOpen(false)} />
+      </Drawer>
+    </>
+  );
+}
+
+```
+
+## src/components/NotificationCenter.tsx
+
+```tsx
+import { useState } from "react";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { useApp } from "../lib/context";
+import { request } from "../services/api";
+import {
+  markAllNotifications,
+  markNotification,
+  notificationLink,
+} from "../services/notifications";
+import { EmptyState, ErrorState, Skeleton, useToast } from "./ui";
+import { relativeTime } from "./HistoryTimeline";
+import { errorText, human } from "../lib/utils";
+import type { Row } from "../services/types";
+export function NotificationCenter({
+  onNavigate,
+}: {
+  onNavigate?: () => void;
+}) {
+  const a = useApp(),
+    client = useQueryClient(),
+    toast = useToast(),
+    [unread, setUnread] = useState(false),
+    [type, setType] = useState("all"),
+    [busy, setBusy] = useState(false);
+  const q = useInfiniteQuery({
+    queryKey: ["notification-pages", a.data.user.id, unread],
+    initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) =>
+      request<Row[]>(
+        `/notifications?limit=20&offset=${pageParam}&unread_only=${unread}`,
+        "GET",
+        undefined,
+        signal,
+      ),
+    getNextPageParam: (last, pages) =>
+      last.length === 20 ? pages.length * 20 : undefined,
+    refetchInterval: 30000,
+  });
+  const rows = (q.data?.pages.flat() ?? []).filter(
+    (n) => type === "all" || n.event_type.startsWith("blocker_"),
+  );
+  async function mark(id?: number) {
+    setBusy(true);
+    try {
+      if (id) await markNotification(id);
+      else await markAllNotifications();
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["notification-pages"] }),
+        client.invalidateQueries({ queryKey: ["notification-count"] }),
+        client.invalidateQueries({ queryKey: ["notification-latest"] }),
+      ]);
+      toast(id ? "Marked as read." : "All notifications marked as read.");
+    } catch (e) {
+      toast(errorText(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section aria-label="Notifications">
+      <div className="notification-controls">
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={unread}
+            onChange={(e) => setUnread(e.target.checked)}
+          />
+          Unread only
+        </label>
+        <label>
+          Show{" "}
+          <select value={type} onChange={(e) => setType(e.target.value)}>
+            <option value="all">All updates</option>
+            <option value="blockers">Blockers</option>
+          </select>
+        </label>
+        <button
+          className="button secondary"
+          disabled={busy}
+          onClick={() => void mark()}
+        >
+          Mark all as read
+        </button>
+      </div>
+      {q.isPending ? (
+        <Skeleton />
+      ) : q.error ? (
+        <ErrorState error={q.error} retry={() => q.refetch()} />
+      ) : !rows.length ? (
+        <EmptyState
+          title="You’re all caught up"
+          description={
+            type === "blockers"
+              ? "No blocker updates in the loaded notifications."
+              : "No updates match these filters."
+          }
+          action={
+            <button
+              className="button secondary"
+              onClick={() => {
+                setType("all");
+                setUnread(false);
+                void q.refetch();
+              }}
+            >
+              Show all updates / Refresh
+            </button>
+          }
+        />
+      ) : (
+        ["Today", "Earlier"].map((group) => {
+          const list = rows.filter(
+            (n) =>
+              (new Date(n.created_at).toDateString() ===
+              new Date().toDateString()
+                ? "Today"
+                : "Earlier") === group,
+          );
+          return list.length ? (
+            <div key={group}>
+              <h3>{group}</h3>
+              <ul
+                className="notification-list"
+                aria-label={`${group} notifications`}
+              >
+                {list.map((n) => (
+                  <li
+                    className={`notification ${n.read_at ? "" : "unread"}`}
+                    key={n.id}
+                  >
+                    <div>
+                      <small>
+                        {human(n.event_type)} {!n.read_at && " · Unread"}
+                      </small>
+                      <p>{n.message}</p>
+                      <time title={new Date(n.created_at).toLocaleString()}>
+                        {relativeTime(n.created_at)}
+                      </time>
+                      <div className="form-actions">
+                        {notificationLink(n, a.data.tasks) && (
+                          <Link
+                            className="text-button"
+                            onClick={onNavigate}
+                            to={notificationLink(n, a.data.tasks)!}
+                          >
+                            Open update →
+                          </Link>
+                        )}
+                        {!n.read_at && (
+                          <button
+                            disabled={busy}
+                            className="button secondary small"
+                            onClick={() => void mark(n.id)}
+                          >
+                            Mark read
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null;
+        })
+      )}
+      {q.hasNextPage && (
+        <button
+          className="button secondary"
+          disabled={q.isFetchingNextPage}
+          onClick={() => void q.fetchNextPage()}
+        >
+          {q.isFetchingNextPage ? "Loading…" : "Load more"}
+        </button>
+      )}
+    </section>
+  );
+}
+
+```
+
+## src/components/ProgressCard.tsx
+
+```tsx
+import { Link } from "react-router-dom";
+import { useProgress, aggregateProgress } from "../services/progress";
+import { ErrorState, Skeleton } from "./ui";
+export function ProgressCard({
+  projectIds,
+  scope,
+  onBlocked,
+}: {
+  projectIds: number[];
+  scope: string;
+  onBlocked?: (ids: number[]) => void;
+}) {
+  const q = useProgress(projectIds);
+  if (q.isPending) return <Skeleton />;
+  if (q.error) return <ErrorState error={q.error} retry={() => q.refetch()} />;
+  const p = aggregateProgress(q.data);
+  const labels = {
+    done: "Done",
+    in_progress: "In progress",
+    blocked: "Blocked",
+    todo: "To do",
+  };
+  return (
+    <section className="progress-card" aria-label="Project progress">
+      <h2>Project progress</h2>
+      <p className="card-footnote">{scope}</p>
+      <strong className="progress-headline">
+        {p.done} of {p.total} main tasks completed ({p.completion}%)
+      </strong>
+      <div
+        className="progress-segments"
+        aria-label={`${p.completion}% completed`}
+      >
+        {Object.entries(labels).map(([key, label]) => (
+          <span
+            key={key}
+            className={`segment-${key}`}
+            style={{
+              width: `${p.total ? (p.counts[key] / p.total) * 100 : 0}%`,
+            }}
+            title={`${label}: ${p.counts[key]}`}
+          />
+        ))}
+      </div>
+      <div className="progress-legend">
+        {Object.entries(labels).map(([key, label]) => (
+          <span key={key}>
+            <i className={`segment-${key}`} />
+            {label} <strong>{p.counts[key]}</strong>
+          </span>
+        ))}
+      </div>
+      <p>
+        <strong title="Sum of the latest progress percentage of each non-archived main task, divided by the number of those tasks. This includes unfinished work.">
+          Average task progress:{" "}
+          {p.average == null ? "No tasks yet" : `${p.average.toFixed(1)}%`} ⓘ
+        </strong>
+      </p>
+      <p className="card-footnote">
+        Based on {p.total} non-archived main tasks. Subtasks are not counted.
+        Completion counts only tasks marked Done; the average includes partial
+        work.
+      </p>
+      {!!p.blockedIds.length && onBlocked && (
+        <button
+          className="button secondary"
+          onClick={() => onBlocked(p.blockedIds)}
+        >
+          Blocked: {p.blockedIds.length} →
+        </button>
+      )}
+      {!p.total && (
+        <Link className="text-button" to="/projects">
+          Browse projects to add or find work →
+        </Link>
+      )}
+    </section>
+  );
+}
+
+```
+
 ## src/components/RecordDetails.tsx
 
 ```tsx
@@ -1843,13 +3247,22 @@ export function RecordDetails({ value }: { value: any }) {
     assignee_id: a.person(r.assignee_id),
     reviewer_id: a.person(r.reviewer_id),
     author_id: a.person(r.author_id),
+    new_assignee: a.person(r.new_assignee),
+    changed_by: a.person(r.changed_by),
+    submitted_by: a.person(r.submitted_by),
     responsible_user_id: a.person(r.responsible_user_id),
   };
   return (
     <article className="record-detail">
       <dl>
         {Object.entries(r)
-          .filter(([k]) => k !== "id" && !k.endsWith("_id") && k !== "token")
+          .filter(
+            ([k]) =>
+              k !== "id" &&
+              !k.endsWith("_id") &&
+              k !== "token" &&
+              !["new_assignee", "changed_by", "submitted_by"].includes(k),
+          )
           .map(([k, v]) => (
             <div key={k}>
               <dt>{human(k)}</dt>
@@ -1902,6 +3315,587 @@ export function RecordDetails({ value }: { value: any }) {
 
 ```
 
+## src/components/ReportContributions.tsx
+
+```tsx
+import { useQuery } from "@tanstack/react-query";
+import { all, pooled, request } from "../services/api";
+import { useApp } from "../lib/context";
+import { EmptyState, ErrorState, Skeleton } from "./ui";
+export function ReportContributions({
+  revisionId,
+  day,
+  submitted,
+}: {
+  revisionId: number;
+  day: string;
+  submitted: boolean;
+}) {
+  const a = useApp();
+  const q = useQuery({
+    queryKey: ["own-contributions", a.data.user.id, revisionId],
+    queryFn: async ({ signal }) => {
+      const links = await all(
+        `/daily-reports/revisions/${revisionId}/contributions`,
+        signal,
+      );
+      if (!links.length) return [];
+      const reports = await all(
+        `/daily-reports/submitted?start_date=${day}&end_date=${day}`,
+        signal,
+      );
+      const details = await pooled(
+        reports.filter((r) => r.report_type === "junior_update"),
+        (r) =>
+          request(
+            `/daily-reports/submitted/${r.revision_id}`,
+            "GET",
+            undefined,
+            signal,
+          ),
+      );
+      return links.map((link) => {
+        const report = details.find((r) =>
+          r.entries.some((e: { id: number }) => e.id === link.junior_entry_id),
+        );
+        return {
+          ...link,
+          id: link.id,
+          author: report?.employee_name,
+          entry: report?.entries.find(
+            (e: { id: number }) => e.id === link.junior_entry_id,
+          ),
+        };
+      });
+    },
+  });
+  return (
+    <section className="section-space">
+      <h3>Junior contributions in this report</h3>
+      <p>
+        Original authors keep credit. The server requires an approved entry
+        reviewed by you for the same reporting day.
+      </p>
+      {q.isPending ? (
+        <Skeleton count={1} />
+      ) : q.error ? (
+        <ErrorState error={q.error} retry={() => q.refetch()} />
+      ) : !q.data.length ? (
+        <EmptyState title="No junior contributions included" />
+      ) : (
+        q.data.map((c) => (
+          <article className="report-entry" key={c.id}>
+            <strong>{c.author ?? "Historical contribution"}</strong>
+            <p>
+              {c.entry?.completed_work ??
+                "This linked entry is no longer in the latest shared report feed. The original reference is preserved."}
+            </p>
+            {!submitted && (
+              <button
+                className="text-button danger"
+                onClick={() =>
+                  a.open("delete_my_report_contribution", {
+                    contribution_id: c.id,
+                    revision_id: revisionId,
+                  })
+                }
+              >
+                Remove contribution
+              </button>
+            )}
+          </article>
+        ))
+      )}
+      {!submitted && (
+        <>
+          <p className="muted">
+            The picker shows submitted candidates. Approval eligibility is
+            checked when you save; the current API does not provide a list of
+            your approved candidates.
+          </p>
+          <button
+            className="button secondary"
+            onClick={() =>
+              a.open("add_my_report_contribution", {
+                revision_id: revisionId,
+                __work_date: day,
+              })
+            }
+          >
+            Select junior contribution
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
+```
+
+## src/components/ResolveBlocker.tsx
+
+```tsx
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Modal, useToast } from "./ui";
+import { request } from "../services/api";
+import { errorText } from "../lib/utils";
+import type { Row } from "../services/types";
+export function ResolveBlocker({ blocker }: { blocker: Row }) {
+  const [open, setOpen] = useState(false),
+    [note, setNote] = useState(""),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const client = useQueryClient(),
+    toast = useToast();
+  async function resolve() {
+    setBusy(true);
+    setError("");
+    try {
+      await request(`/blockers/${blocker.id}/resolve`, "POST", {
+        resolution_note: note,
+      });
+      await client.invalidateQueries();
+      setOpen(false);
+      toast(
+        "Blocker resolved. The reporter and affected stakeholders have been notified.",
+      );
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <button className="button secondary" onClick={() => setOpen(true)}>
+        Resolve
+      </button>
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Resolve this blocker?"
+        description="Confirm the obstacle has been removed. This will notify the reporter and affected stakeholders."
+        busy={busy}
+        dirty={!!note}
+      >
+        <p>{blocker.description}</p>
+        <label>
+          Resolution note (required by your reporting policy)
+          <textarea
+            value={note}
+            maxLength={3000}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="What changed so work can continue?"
+          />
+        </label>
+        {error && (
+          <p role="alert" className="field-error">
+            {error} Please retry.
+          </p>
+        )}
+        <div className="form-actions">
+          <button
+            className="button secondary"
+            disabled={busy}
+            onClick={() => setOpen(false)}
+          >
+            Cancel
+          </button>
+          <button
+            className="button primary"
+            disabled={busy || !note.trim()}
+            onClick={() => void resolve()}
+          >
+            {busy ? "Resolving…" : "Confirm resolution"}
+          </button>
+        </div>
+      </Modal>
+    </>
+  );
+}
+
+```
+
+## src/components/TabBar.tsx
+
+```tsx
+import { useId, useRef, useEffect, type ReactNode } from "react";
+export type Tab = {
+  id: string;
+  label: string;
+  count?: string | number;
+  urgent?: boolean;
+};
+export function TabBar({
+  tabs,
+  value,
+  onChange,
+  label,
+  children,
+}: {
+  tabs: Tab[];
+  value: string;
+  onChange: (id: string) => void;
+  label: string;
+  children: ReactNode;
+}) {
+  const id = useId(),
+    refs = useRef<(HTMLButtonElement | null)[]>([]);
+  useEffect(() => {
+    const active = refs.current[tabs.findIndex((tab) => tab.id === value)];
+    const scroll = active?.parentElement?.parentElement;
+    if (active && scroll)
+      scroll.scrollLeft = Math.max(
+        0,
+        active.offsetLeft - scroll.offsetLeft - 12,
+      );
+  }, [value]);
+  return (
+    <>
+      <div className="tab-scroll">
+        <div className="orbit-tabs" role="tablist" aria-label={label}>
+          {tabs.map((tab, i) => (
+            <button
+              key={tab.id}
+              ref={(el) => {
+                refs.current[i] = el;
+              }}
+              role="tab"
+              aria-label={`${tab.label}${tab.count !== undefined ? ` ${tab.count}` : ""}`}
+              id={`${id}-${tab.id}`}
+              aria-controls={`${id}-panel`}
+              aria-selected={value === tab.id}
+              tabIndex={value === tab.id ? 0 : -1}
+              onClick={() => onChange(tab.id)}
+              onKeyDown={(e) => {
+                const next =
+                  e.key === "ArrowRight"
+                    ? (i + 1) % tabs.length
+                    : e.key === "ArrowLeft"
+                      ? (i + tabs.length - 1) % tabs.length
+                      : e.key === "Home"
+                        ? 0
+                        : e.key === "End"
+                          ? tabs.length - 1
+                          : -1;
+                if (next >= 0) {
+                  e.preventDefault();
+                  refs.current[next]?.focus();
+                  onChange(tabs[next].id);
+                  refs.current[next]?.scrollIntoView?.({
+                    block: "nearest",
+                    inline: "nearest",
+                  });
+                }
+              }}
+            >
+              {tab.label}
+              {tab.count !== undefined && (
+                <span className={`tab-count ${tab.urgent ? "urgent" : ""}`}>
+                  {tab.count}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div
+        role="tabpanel"
+        id={`${id}-panel`}
+        aria-labelledby={`${id}-${value}`}
+        tabIndex={0}
+        className="tab-panel"
+      >
+        {children}
+      </div>
+    </>
+  );
+}
+
+```
+
+## src/components/TaskDetails.tsx
+
+```tsx
+import { useQuery } from "@tanstack/react-query";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
+import { useState } from "react";
+import { useApp } from "../lib/context";
+import { all } from "../services/api";
+import type { Task } from "../services/types";
+import { dateLabel } from "../lib/utils";
+import {
+  Avatar,
+  Drawer,
+  EmptyState,
+  ErrorState,
+  PriorityBadge,
+  Skeleton,
+  StatusPill,
+} from "./ui";
+import { CommentSection } from "./CommentSection";
+import { BlockerSection } from "./BlockerSection";
+import { TabBar } from "./TabBar";
+import { HistoryTimeline } from "./HistoryTimeline";
+import { Breadcrumb } from "./Breadcrumb";
+import { BlockingOthers } from "./BlockingOthers";
+export function TaskDetails({
+  task: t,
+  close,
+}: {
+  task: Task;
+  close: () => void;
+}) {
+  const a = useApp(),
+    [params, setParams] = useSearchParams(),
+    [dirty, setDirty] = useState(false);
+  const nav = useNavigate(),
+    { projectId } = useParams();
+  const tabs = ["overview", "subtasks", "discussion", "blockers", "history"];
+  const tab = tabs.includes(params.get("tab") ?? "")
+    ? params.get("tab")!
+    : "overview";
+  const manager = a.data.user.role === "admin_manager",
+    owner = t.assignee_id === a.data.user.id;
+  const active = ["planned", "active"].includes(
+    a.data.projects.find((p) => p.id === t.project_id)?.status ?? "",
+  );
+  const editable = active && ["todo", "in_progress"].includes(t.status);
+  const underway =
+    a.data.projects.find((p) => p.id === t.project_id)?.status === "active";
+  const parent = t.parent_task_id
+    ? a.data.tasks.find((p) => p.id === t.parent_task_id)
+    : null;
+  const parentEditable =
+    !parent || ["todo", "in_progress"].includes(parent.status);
+  const readOnly =
+    a.data.projects.find((p) => p.id === t.project_id)?.status === "archived";
+  const children = a.data.tasks.filter(
+    (child) => child.parent_task_id === t.id,
+  );
+  const submissions = useQuery({
+    queryKey: ["task-submissions", a.data.user.id, t.id],
+    queryFn: ({ signal }) => all(`/tasks/${t.id}/submissions`, signal),
+  });
+  const blockers = useQuery({
+    queryKey: ["blockers", a.data.user.id, "tasks", t.id],
+    queryFn: ({ signal }) => all(`/tasks/${t.id}/blockers`, signal),
+    retry: false,
+  });
+  const pending = submissions.data?.find((s) => !s.review);
+  const canReview =
+    underway &&
+    parentEditable &&
+    t.status === "in_review" &&
+    !!t.parent_task_id &&
+    a.data.user.role === "employee" &&
+    a.data.user.seniority === "senior" &&
+    t.reviewer_id === a.data.user.id;
+  const action = (name: string, label: string, extra = {}, prefill = {}) => (
+    <button
+      className="button secondary"
+      onClick={() => a.open(name, { task_id: t.id, ...extra }, prefill)}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <Drawer
+      open
+      onClose={close}
+      dirty={dirty}
+      headerExtra={<StatusPill value={t.status} />}
+      title={t.title}
+      description={
+        <Link to={`/projects/${t.project_id}`}>{a.project(t.project_id)}</Link>
+      }
+    >
+      <button className="text-button" onClick={close}>
+        ← Back to {projectId ? a.project(t.project_id) : "tasks"}
+      </button>
+      <Breadcrumb
+        items={[
+          { label: "Home", to: "/" },
+          ...(projectId
+            ? [
+                { label: "Projects", to: "/projects" },
+                {
+                  label: a.project(t.project_id),
+                  to: `/projects/${t.project_id}`,
+                },
+              ]
+            : [{ label: "Tasks", to: "/tasks" }]),
+          {
+            label: t.title,
+            to: projectId
+              ? `/projects/${projectId}/tasks/${t.id}`
+              : `/tasks?task=${t.id}`,
+          },
+          { label: tab[0].toUpperCase() + tab.slice(1) },
+        ]}
+      />
+      <BlockingOthers compact />
+      <TabBar
+        label="Task sections"
+        value={tab}
+        tabs={tabs.map((name) => ({
+          id: name,
+          label: name[0].toUpperCase() + name.slice(1),
+          count:
+            name === "subtasks"
+              ? `${children.filter((c) => c.status === "done").length}/${children.length}`
+              : name === "blockers"
+                ? blockers.data?.filter((b) => b.status === "open").length
+                : undefined,
+          urgent:
+            name === "blockers" &&
+            !!blockers.data?.some((b) => b.status === "open"),
+        }))}
+        onChange={(name) => {
+          if (dirty && !window.confirm("Discard your unsaved comment?")) return;
+          const next = new URLSearchParams(params);
+          next.set("tab", name);
+          setParams(next);
+        }}
+      >
+        {tab === "overview" && (
+          <>
+            <div className="detail-meta">
+              <StatusPill value={t.status} />
+              <PriorityBadge value={t.priority} />
+              <span>Due {dateLabel(t.due_at)}</span>
+            </div>
+            <p>{t.description ?? "No description yet."}</p>
+            <div className="person">
+              <Avatar name={a.person(t.assignee_id)} />
+              <span>Assigned to {a.person(t.assignee_id)}</span>
+            </div>
+            <p>Progress: {t.progress_percent}%</p>
+            <progress max={100} value={t.progress_percent} />
+            <div className="action-grid">
+              {owner &&
+                editable &&
+                underway &&
+                parentEditable &&
+                action(
+                  "update_task_progress",
+                  "Update progress",
+                  {},
+                  { progress_percent: t.progress_percent },
+                )}
+              {owner &&
+                editable &&
+                underway &&
+                parentEditable &&
+                t.progress_percent === 100 &&
+                action("submit_task", "Submit for review")}
+              {manager &&
+                editable &&
+                action(
+                  "update_task_details",
+                  "Edit details",
+                  {},
+                  { ...t, reason: "" },
+                )}
+              {manager && editable && action("reassign_task", "Reassign task")}
+              {manager &&
+                editable &&
+                t.parent_task_id &&
+                action("change_subtask_reviewer", "Change reviewer")}
+              {manager &&
+                editable &&
+                action("archive_task_endpoint", "Archive task")}
+              {canReview &&
+                pending &&
+                action("review_task_submission", "Review submission", {
+                  submission_id: pending.id,
+                  __preview: pending,
+                })}
+            </div>
+            {submissions.error && (
+              <ErrorState
+                error={submissions.error}
+                retry={() => submissions.refetch()}
+              />
+            )}
+            <p className="notice">
+              Progress, submission, and review control task status. At 100%
+              progress, submit for review. Use History for feedback.
+            </p>
+          </>
+        )}
+        {tab === "subtasks" && (
+          <>
+            <div className="section-heading">
+              <h2>Subtasks</h2>
+              {!t.parent_task_id &&
+                owner &&
+                a.data.user.seniority === "senior" &&
+                editable &&
+                action("create_subtask", "Add subtask", {
+                  parent_task_id: t.id,
+                })}
+            </div>
+            {!children.length && (
+              <EmptyState
+                title="No subtasks"
+                description={
+                  t.parent_task_id
+                    ? "Subtasks cannot contain further subtasks."
+                    : "The assigned senior can divide eligible work into junior subtasks."
+                }
+              />
+            )}{" "}
+            {children.map((c) => (
+              <button
+                className="project-task full"
+                key={c.id}
+                onClick={() => {
+                  if (projectId) {
+                    nav(`/projects/${projectId}/tasks/${c.id}?tab=overview`);
+                    return;
+                  }
+                  const next = new URLSearchParams(params);
+                  next.set("task", String(c.id));
+                  next.set("tab", "overview");
+                  setParams(next);
+                }}
+              >
+                <span>
+                  {c.title}
+                  <small>{a.person(c.assignee_id)}</small>
+                </span>
+                <StatusPill value={c.status} />
+              </button>
+            ))}
+          </>
+        )}
+        {tab === "discussion" && (
+          <CommentSection
+            onDirty={setDirty}
+            key={t.id}
+            kind="tasks"
+            id={t.id}
+            readOnly={readOnly}
+          />
+        )}
+        {tab === "blockers" && (
+          <BlockerSection kind="tasks" id={t.id} readOnly={readOnly} />
+        )}
+        {tab === "history" && <HistoryTimeline taskId={t.id} />}
+      </TabBar>
+    </Drawer>
+  );
+}
+
+```
+
 ## src/components/WorkflowMenu.tsx
 
 ```tsx
@@ -1913,15 +3907,20 @@ import type { Row } from "../services/types";
 export function WorkflowMenu({
   area,
   context = {},
+  names,
 }: {
   area: string;
   context?: Row;
+  names?: string[];
 }) {
   const a = useApp();
   const [open, setOpen] = useState(false),
     [q, setQ] = useState("");
   const list = a.operations.filter(
-    (o) => o.area === area && o.label.toLowerCase().includes(q.toLowerCase()),
+    (o) =>
+      o.area === area &&
+      (!names || names.includes(o.name)) &&
+      o.label.toLowerCase().includes(q.toLowerCase()),
   );
   return (
     <>
@@ -2067,7 +4066,7 @@ export function EmptyState({
   action,
 }: {
   title: string;
-  description?: string;
+  description?: ReactNode;
   action?: ReactNode;
 }) {
   return (
@@ -2253,6 +4252,7 @@ export function Modal({
   title,
   description,
   children,
+  headerExtra,
   drawer = false,
   dirty = false,
   busy = false,
@@ -2260,8 +4260,9 @@ export function Modal({
   open: boolean;
   onClose: () => void;
   title: string;
-  description?: string;
+  description?: ReactNode;
   children: ReactNode;
+  headerExtra?: ReactNode;
   drawer?: boolean;
   dirty?: boolean;
   busy?: boolean;
@@ -2302,6 +4303,7 @@ export function Modal({
                 {description ??
                   "Choose the details below. Your changes are saved only when you confirm."}
               </Dialog.Description>
+              {headerExtra}
             </div>
             <button
               className="icon-button"
@@ -2443,7 +4445,7 @@ export function useApp() {
 
 ## src/lib/utils.ts
 
-```typescript
+```ts
 import type { Row } from "../services/types";
 export const human = (s: string) =>
   s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
@@ -3008,6 +5010,8 @@ export default function CalendarPage() {
 ## src/pages/Dashboard.tsx
 
 ```tsx
+import { BlockingOthers } from "../components/BlockingOthers";
+import { CompletionCard } from "../components/CompletionCard";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -3122,22 +5126,8 @@ export default function Dashboard() {
         />
       </div>
       <div className="dashboard-grid">
-        <section className="card">
-          <div className="section-heading">
-            <h2>Project progress</h2>
-            <Link to="/projects" className="text-button">
-              Explore <ArrowUpRight size={14} />
-            </Link>
-          </div>
-          <DonutChart
-            done={completed}
-            running={running}
-            pending={mains.length - completed - running}
-          />
-          <p className="card-footnote">
-            Completion across non-archived main tasks.
-          </p>
-        </section>
+        <CompletionCard />
+        <BlockingOthers />
         <section className="card today-card">
           <div className="section-heading">
             <h2>{date === today() ? "Today’s tasks" : dateLabel(date)}</h2>
@@ -3330,140 +5320,22 @@ export default function Dashboard() {
 ## src/pages/Inbox.tsx
 
 ```tsx
-import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Mail, ArrowUpRight } from "lucide-react";
-import { Link } from "react-router-dom";
-import { useApp } from "../lib/context";
-import { all, request } from "../services/api";
-import type { Row } from "../services/types";
-import { dateLabel, errorText, timeLabel } from "../lib/utils";
-import { EmptyState, ErrorState, Skeleton, useToast } from "../components/ui";
+import { NotificationCenter } from "../components/NotificationCenter";
 export default function Inbox() {
-  const a = useApp(),
-    client = useQueryClient(),
-    toast = useToast();
-  const [unread, setUnread] = useState(false);
-  const pending = useRef(new Map<number, ReturnType<typeof setTimeout>>());
-  const key = ["notifications", a.data.user.id];
-  const query = useQuery({
-    queryKey: key,
-    queryFn: ({ signal }) => all("/notifications", signal),
-  });
-  const restore = (id: number) =>
-    client.setQueryData<Row[]>(key, (old) =>
-      old?.map((n) => (n.id === id ? { ...n, read_at: null } : n)),
-    );
-  useEffect(
-    () => () => {
-      for (const [id, timer] of pending.current) {
-        clearTimeout(timer);
-        restore(id);
-      }
-      pending.current.clear();
-    },
-    [],
-  );
-  function mark(id: number) {
-    if (pending.current.has(id)) return;
-    client.setQueryData<Row[]>(key, (old) =>
-      old?.map((n) =>
-        n.id === id ? { ...n, read_at: new Date().toISOString() } : n,
-      ),
-    );
-    const timer = setTimeout(async () => {
-      pending.current.delete(id);
-      try {
-        await request(`/notifications/${id}/read`, "PATCH");
-        client.invalidateQueries({ queryKey: key });
-      } catch (e) {
-        restore(id);
-        toast(errorText(e), "error");
-      }
-    }, 6000);
-    pending.current.set(id, timer);
-    toast("Marked as read. Saving in a few seconds.", "success", () => {
-      const timer = pending.current.get(id);
-      if (timer) {
-        clearTimeout(timer);
-        pending.current.delete(id);
-        restore(id);
-      }
-    });
-  }
   return (
     <>
       <div className="page-heading">
         <div>
-          <span className="eyebrow">A quieter way to stay up to date</span>
+          <span className="eyebrow">Stay up to date</span>
           <h1>Inbox</h1>
-          <p>Only the updates intended for you.</p>
+          <p>
+            Assignments, blocker updates and other notifications intended for
+            you.
+          </p>
         </div>
-        <label className="check-row">
-          <input
-            type="checkbox"
-            checked={unread}
-            onChange={(e) => setUnread(e.target.checked)}
-          />
-          Unread only
-        </label>
       </div>
       <section className="card">
-        {query.isPending ? (
-          <Skeleton />
-        ) : query.error ? (
-          <ErrorState error={query.error} retry={() => query.refetch()} />
-        ) : query.data?.filter((n) => !unread || !n.read_at).length ? (
-          query.data
-            .filter((n) => !unread || !n.read_at)
-            .map((n) => (
-              <article
-                className={`notification ${n.read_at ? "" : "unread"}`}
-                key={n.id}
-              >
-                <span className="notification-icon">
-                  <Mail size={19} />
-                </span>
-                <div>
-                  <p>{n.message}</p>
-                  <small>
-                    {dateLabel(n.created_at)} · {timeLabel(n.created_at)} PKT
-                  </small>
-                </div>
-                {n.task_id ? (
-                  <Link
-                    className="icon-button"
-                    aria-label="Open related task"
-                    to={`/tasks?task=${n.task_id}`}
-                  >
-                    <ArrowUpRight size={17} />
-                  </Link>
-                ) : n.project_id ? (
-                  <Link
-                    className="icon-button"
-                    aria-label="Open related project"
-                    to={`/projects/${n.project_id}`}
-                  >
-                    <ArrowUpRight size={17} />
-                  </Link>
-                ) : null}
-                {!n.read_at && (
-                  <button
-                    className="button secondary small"
-                    onClick={() => mark(n.id)}
-                  >
-                    <Check size={15} />
-                    Mark read
-                  </button>
-                )}
-              </article>
-            ))
-        ) : (
-          <EmptyState
-            title="You’re all caught up"
-            description="We’ll show new notifications here."
-          />
-        )}
+        <NotificationCenter />
       </section>
     </>
   );
@@ -3474,8 +5346,20 @@ export default function Inbox() {
 ## src/pages/Projects.tsx
 
 ```tsx
+import { TabBar } from "../components/TabBar";
+import { ProgressCard } from "../components/ProgressCard";
+import { HistoryTimeline } from "../components/HistoryTimeline";
+import { TaskDetails } from "../components/TaskDetails";
+import { Breadcrumb } from "../components/Breadcrumb";
+import { CommentSection } from "../components/CommentSection";
+import { BlockerSection } from "../components/BlockerSection";
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowUpRight,
@@ -3509,7 +5393,26 @@ export default function Projects() {
   const a = useApp(),
     nav = useNavigate(),
     toast = useToast();
-  const { projectId } = useParams();
+  const { projectId, "*": childPath } = useParams();
+  const [params, setParams] = useSearchParams();
+  const section = ["tasks", "discussion", "blockers", "history"].includes(
+    params.get("section") ?? "",
+  )
+    ? params.get("section")!
+    : "tasks";
+  const taskId = childPath?.startsWith("tasks/")
+    ? Number(childPath.split("/")[1])
+    : null;
+  const task = a.data.tasks.find(
+    (t) => t.id === taskId && t.project_id === Number(projectId),
+  );
+  const [blockedIds, setBlockedIds] = useState<number[] | null>(null);
+  const setSection = (value: string) => {
+    const next = new URLSearchParams(params);
+    next.set("section", value);
+    setParams(next);
+  };
+
   const [view, setView] = useState("cards"),
     [search, setSearch] = useState(""),
     [status, setStatus] = useState(""),
@@ -3528,21 +5431,6 @@ export default function Projects() {
     a.data.memberships
       .filter((m) => m.project_id === p.id && !m.left_at)
       .map((m) => a.person(m.user_id));
-  const progress = (p: Project) => {
-    const tasks = a.data.tasks.filter(
-      (t) => t.project_id === p.id && !t.parent_task_id,
-    );
-    return tasks.length
-      ? Math.round(
-          tasks.reduce((n, t) => n + t.progress_percent, 0) / tasks.length,
-        )
-      : 0;
-  };
-  const comments = useQuery({
-    queryKey: ["project-comments", project?.id],
-    queryFn: ({ signal }) => all(`/projects/${project!.id}/comments`, signal),
-    enabled: !!project,
-  });
   async function addMembers() {
     if (!project) return;
     setBusy(true);
@@ -3586,8 +5474,15 @@ export default function Projects() {
       <>
         <div className="page-heading">
           <div>
+            <Breadcrumb
+              items={[
+                { label: "Home", to: "/" },
+                { label: "Projects", to: "/projects" },
+                { label: project.name },
+              ]}
+            />
             <Link className="text-button" to="/projects">
-              Projects /
+              ← Back to projects
             </Link>
             <h1>{project.name}</h1>
             <p>
@@ -3598,6 +5493,11 @@ export default function Projects() {
           <div className="heading-actions">
             <WorkflowMenu
               area="Projects"
+              names={[
+                "change_project_status",
+                "add_project_member",
+                "remove_project_member",
+              ]}
               context={{ project_id: project.id }}
             />
             {manager && (
@@ -3640,153 +5540,187 @@ export default function Projects() {
             <small>Team</small>
             <AvatarStack names={people(project)} />
           </div>
-          <div>
-            <small>Task progress</small>
-            <strong>{progress(project)}%</strong>
-            <progress max={100} value={progress(project)} />
-          </div>
         </div>
-        <div className="detail-columns">
-          <section className="card">
-            <div className="section-heading">
-              <h2>Project tasks</h2>
-              {manager && (
-                <button
-                  className="button primary small"
-                  onClick={() =>
-                    a.open("create_main_task", { project_id: project.id })
-                  }
-                >
-                  <Plus size={15} />
-                  Add task
-                </button>
-              )}
-            </div>
-            {a.data.tasks
-              .filter((t) => t.project_id === project.id)
-              .map((t) => (
-                <Link
-                  className="project-task"
-                  key={t.id}
-                  to={`/tasks?task=${t.id}`}
-                >
-                  <span>
-                    <strong>{t.title}</strong>
-                    <small>
-                      {a.person(t.assignee_id)} ·{" "}
-                      {t.parent_task_id ? "Subtask" : "Main task"}
-                    </small>
-                  </span>
-                  <PriorityBadge value={t.priority} />
-                  <StatusPill value={t.status} />
-                  <ArrowUpRight size={16} />
-                </Link>
-              ))}
-            {!a.data.tasks.some((t) => t.project_id === project.id) && (
-              <EmptyState
-                title="A fresh start"
-                description="Add a main task to get this project moving."
+        <section className="card">
+          <ProgressCard
+            projectIds={[project.id]}
+            scope={project.name}
+            onBlocked={(ids) => {
+              setBlockedIds(ids);
+              setSection("tasks");
+            }}
+          />
+        </section>
+        <TabBar
+          label="Project sections"
+          value={section}
+          onChange={setSection}
+          tabs={[
+            { id: "tasks", label: "Tasks" },
+            { id: "discussion", label: "Discussion" },
+            { id: "blockers", label: "Blockers" },
+            { id: "history", label: "Progress & scope history" },
+          ]}
+        >
+          {section === "discussion" && (
+            <section className="card">
+              <CommentSection
+                kind="projects"
+                id={project.id}
+                readOnly={project.status === "archived"}
               />
-            )}
-            <div className="section-heading section-space">
-              <h2>Conversation</h2>
-              <button
-                className="button secondary small"
-                onClick={() =>
-                  a.open("create_project_comment", { project_id: project.id })
-                }
-              >
-                Add comment
-              </button>
-            </div>
-            {comments.isPending ? (
-              <Skeleton count={2} />
-            ) : comments.error ? (
-              <ErrorState
-                error={comments.error}
-                retry={() => comments.refetch()}
+            </section>
+          )}
+          {section === "blockers" && (
+            <section className="card">
+              <BlockerSection
+                kind="projects"
+                id={project.id}
+                readOnly={project.status === "archived"}
               />
-            ) : comments.data?.length ? (
-              comments.data.map((c) => (
-                <article className="comment" key={c.id}>
-                  <strong>{a.person(c.author_id)}</strong>
-                  <small>{dateLabel(c.created_at)}</small>
-                  <p>{c.body}</p>
-                  {c.author_id === a.data.user.id && (
+            </section>
+          )}
+          {section === "history" && (
+            <section className="card">
+              <ProgressCard
+                projectIds={[project.id]}
+                scope={`Current scope · ${project.name}`}
+              />
+              <HistoryTimeline projectId={project.id} />
+            </section>
+          )}
+          {section === "tasks" && (
+            <div className="detail-columns">
+              <section className="card">
+                <div className="section-heading">
+                  <h2>Project tasks</h2>
+                  {manager && (
                     <button
-                      className="text-button"
+                      className="button primary small"
                       onClick={() =>
-                        a.open(
-                          "edit_comment",
-                          { comment_id: c.id },
-                          { body: c.body },
-                        )
+                        a.open("create_main_task", { project_id: project.id })
                       }
                     >
-                      Edit comment
+                      <Plus size={15} />
+                      Add task
                     </button>
                   )}
-                </article>
-              ))
-            ) : (
-              <p className="muted">
-                Start a conversation with the project team.
-              </p>
-            )}
-          </section>
-          <aside className="card">
-            <div className="section-heading">
-              <h2>Project team</h2>
-              {manager && (
-                <button
-                  className="icon-button"
-                  aria-label="Add project members"
-                  onClick={() => setMembersOpen(true)}
-                >
-                  <Plus size={18} />
-                </button>
-              )}
-            </div>
-            {people(project).map((name, i) => (
-              <div className="team-row" key={i}>
-                <Users size={16} />
-                <span>{name}</span>
-                {manager && (
+                </div>
+                {blockedIds && (
                   <button
-                    className="text-button danger"
-                    onClick={() =>
-                      a.open("remove_project_member", {
-                        project_id: project.id,
-                        user_id: a.data.memberships.filter(
-                          (m) => m.project_id === project.id && !m.left_at,
-                        )[i].user_id,
-                      })
-                    }
+                    className="button secondary"
+                    onClick={() => setBlockedIds(null)}
                   >
-                    Remove
+                    Showing blocked tasks · Show all
                   </button>
                 )}
-              </div>
-            ))}
-            <hr />
-            <button
-              className="button secondary full"
-              onClick={() =>
-                a.open("get_project_progress", { project_id: project.id })
-              }
-            >
-              Progress & scope history
-            </button>
-            <button
-              className="button secondary full"
-              onClick={() =>
-                a.open("list_project_blockers", { project_id: project.id })
-              }
-            >
-              View project blockers
-            </button>
-          </aside>
-        </div>
+                {a.data.tasks
+                  .filter(
+                    (t) =>
+                      t.project_id === project.id &&
+                      (!blockedIds || blockedIds.includes(t.id)),
+                  )
+                  .map((t) => (
+                    <Link
+                      className="project-task"
+                      key={t.id}
+                      to={`/projects/${project.id}/tasks/${t.id}?section=tasks&tab=overview`}
+                    >
+                      <span>
+                        <strong>{t.title}</strong>
+                        <small>
+                          {a.person(t.assignee_id)} ·{" "}
+                          {t.parent_task_id ? "Subtask" : "Main task"}
+                          {a.data.tasks.some(
+                            (other) =>
+                              other.id !== t.id &&
+                              other.project_id === t.project_id &&
+                              other.title.trim().toLowerCase() ===
+                                t.title.trim().toLowerCase(),
+                          ) &&
+                            " · Same title as another task — compare details"}
+                        </small>
+                      </span>
+                      <PriorityBadge value={t.priority} />
+                      <StatusPill value={t.status} />
+                      <ArrowUpRight size={16} />
+                    </Link>
+                  ))}
+                {!a.data.tasks.some((t) => t.project_id === project.id) && (
+                  <EmptyState
+                    title="A fresh start"
+                    description="Add a main task to get this project moving."
+                  />
+                )}
+              </section>
+              <aside className="card">
+                <div className="section-heading">
+                  <h2>Project team</h2>
+                  {manager && (
+                    <button
+                      className="icon-button"
+                      aria-label="Add project members"
+                      onClick={() => setMembersOpen(true)}
+                    >
+                      <Plus size={18} />
+                    </button>
+                  )}
+                </div>
+                {people(project).map((name, i) => (
+                  <div className="team-row" key={i}>
+                    <Users size={16} />
+                    <span>{name}</span>
+                    {manager && (
+                      <button
+                        className="text-button danger"
+                        onClick={() =>
+                          a.open("remove_project_member", {
+                            project_id: project.id,
+                            user_id: a.data.memberships.filter(
+                              (m) => m.project_id === project.id && !m.left_at,
+                            )[i].user_id,
+                          })
+                        }
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                ))}
+                <hr />
+                <button
+                  className="button secondary full"
+                  onClick={() => setSection("history")}
+                >
+                  Progress & scope history
+                </button>
+                <button
+                  className="button secondary full"
+                  onClick={() => setSection("blockers")}
+                >
+                  View project blockers
+                </button>
+              </aside>
+            </div>
+          )}
+        </TabBar>
+        {task && (
+          <TaskDetails
+            task={task}
+            close={() =>
+              nav(`/projects/${project.id}?section=${section}`, {
+                replace: true,
+              })
+            }
+          />
+        )}
+        {taskId && !task && (
+          <EmptyState
+            title="Task unavailable"
+            description="It may have been archived or access changed."
+            action={<Link to={`/projects/${project.id}`}>Back to project</Link>}
+          />
+        )}
         <Modal
           open={membersOpen}
           onClose={() => setMembersOpen(false)}
@@ -3841,7 +5775,6 @@ export default function Projects() {
           <p>Give every initiative a clear home, owner, and next step.</p>
         </div>
         <div className="heading-actions">
-          <WorkflowMenu area="Projects" />
           {manager && (
             <button
               className="button primary"
@@ -3990,11 +5923,7 @@ export default function Projects() {
                       {p.name}
                     </Link>
                     <p>{p.description ?? "Ready for the next chapter."}</p>
-                    <div className="progress-line">
-                      <small>Task progress</small>
-                      <strong>{progress(p)}%</strong>
-                    </div>
-                    <progress max={100} value={progress(p)} />
+                    <ProgressCard projectIds={[p.id]} scope={p.name} />
                     <div className="project-card-footer">
                       <AvatarStack names={people(p)} />
                       <span>{dateLabel(p.target_end_date)}</span>
@@ -4020,6 +5949,14 @@ export default function Projects() {
 ## src/pages/Reports.tsx
 
 ```tsx
+import { TabBar } from "../components/TabBar";
+import { ReportContributions } from "../components/ReportContributions";
+import {
+  reportTabs,
+  reportState,
+  reportStateActions,
+} from "../services/reportState";
+import { useSearchParams } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, FileText, Plus, Send, ShieldCheck } from "lucide-react";
@@ -4042,12 +5979,23 @@ import { DataTable } from "../components/DataTable";
 import { WorkflowMenu } from "../components/WorkflowMenu";
 import type { Row } from "../services/types";
 export default function Reports() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const a = useApp(),
     toast = useToast();
   const manager = a.data.user.role === "admin_manager",
     senior = a.data.user.seniority === "senior";
-  const [tab, setTab] = useState(manager ? "setup" : "mine"),
-    [date, setDate] = useState(today()),
+  const allowedTabs = reportTabs(a.data.user);
+  const tab = allowedTabs.some((t) => t.id === searchParams.get("tab"))
+    ? searchParams.get("tab")!
+    : manager
+      ? "setup"
+      : "mine";
+  const setTab = (value: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set("tab", value);
+    setSearchParams(next);
+  };
+  const [date, setDate] = useState(searchParams.get("date") ?? today()),
     [end, setEnd] = useState(today()),
     [employee, setEmployee] = useState(""),
     [selected, setSelected] = useState<Row | null>(null),
@@ -4092,7 +6040,7 @@ export default function Reports() {
     queryKey: ["submitted", date, end, employee, a.data.user.id],
     queryFn: ({ signal }) =>
       all(
-        `/daily-reports/submitted?start_date=${date}&end_date=${end}${employee ? "&employee_id=" + employee : ""}`,
+        `/daily-reports/submitted?start_date=${date}&end_date=${end}${!manager ? "&employee_id=" + a.data.user.id : employee ? "&employee_id=" + employee : ""}`,
         signal,
       ),
     enabled: tab === "team",
@@ -4112,7 +6060,7 @@ export default function Reports() {
           : "/daily-reports/reviews/pending",
         signal,
       ),
-    enabled: tab === "review" && (manager || senior),
+    enabled: manager || senior,
   });
   const detail = useQuery({
     queryKey: ["report-detail", selected?.revision_id],
@@ -4152,18 +6100,14 @@ export default function Reports() {
       setBusy(false);
     }
   }
-  const tabs = [
-    ...(manager
-      ? [
-          { id: "setup", name: "Today’s setup" },
-          { id: "status", name: "Submission status" },
-        ]
-      : [{ id: "mine", name: "My daily report" }]),
-    { id: "team", name: "Team reports" },
-    ...(manager || senior
-      ? [{ id: "review", name: manager ? "Assign reviewers" : "Review inbox" }]
-      : []),
-  ];
+  const reviews = useQuery({
+    queryKey: ["my-report-feedback", a.data.user.id, own.data?.revision?.id],
+    queryFn: ({ signal }) =>
+      all(`/daily-reports/revisions/${own.data!.revision.id}/reviews`, signal),
+    enabled: !manager && !!own.data?.revision?.submitted_at,
+  });
+  const state = reportState(own.data, reviews.data ?? [], a.data.user);
+  const tabs = reportTabs(a.data.user);
   return (
     <>
       <div className="page-heading">
@@ -4172,625 +6116,669 @@ export default function Reports() {
           <h1>Reports</h1>
           <p>Prepare the day, share your progress, and give useful feedback.</p>
         </div>
-        <WorkflowMenu area="Reports" />
       </div>
-      <div className="tabs" role="tablist" aria-label="Report views">
-        {tabs.map((t) => (
-          <button
-            role="tab"
-            aria-selected={tab === t.id}
-            className={tab === t.id ? "active" : ""}
-            key={t.id}
-            onClick={() => setTab(t.id)}
-          >
-            {t.name}
-          </button>
-        ))}
-      </div>
-      {tab === "setup" && (
-        <>
-          <section className="report-intro card">
-            <span className="feature-symbol">
-              <ShieldCheck size={26} />
-            </span>
-            <div>
-              <h2>Is everyone ready to report?</h2>
-              <p>
-                Requirements say who needs to report today. Creating them does
-                not submit anyone’s work.
-              </p>
-            </div>
-            <span className="badge">{dateLabel(today())} · Pakistan</span>
-          </section>
-          {coverage.isPending ? (
-            <Skeleton />
-          ) : coverage.error ? (
-            <ErrorState
-              error={coverage.error}
-              retry={() => coverage.refetch()}
-            />
-          ) : (
-            <>
-              <div className="stats-grid three">
-                <StatCard
-                  label="Active employees"
-                  value={coverage.data?.expected_employee_count ?? 0}
-                />
-                <StatCard
-                  label="Requirements found"
-                  value={coverage.data?.existing_requirement_count ?? 0}
-                  icon={<CheckCircle2 size={18} />}
-                />
-                <StatCard
-                  label="Missing requirements"
-                  value={coverage.data?.missing_employee_count ?? 0}
-                />
-              </div>
-              <section className="card">
-                <div className="section-heading">
-                  <h2>
-                    {missing.length
-                      ? "Prepare missing reporting days"
-                      : "Everyone is set for today"}
-                  </h2>
-                  <button
-                    className="button secondary"
-                    onClick={() => coverage.refetch()}
-                  >
-                    Refresh check
-                  </button>
-                </div>
-                {missing.length ? (
-                  <>
-                    <p>
-                      Select employees below. Their leave and holiday exemptions
-                      are calculated by the backend.
-                    </p>
-                    <MultiSelect
-                      label="Employees needing a requirement"
-                      values={validBatch}
-                      onChange={setBatch}
-                      options={missing.map((p: Row) => ({
-                        value: String(p.employee_id),
-                        label: p.employee_name,
-                      }))}
-                    />
-                    <div className="form-actions">
-                      <button
-                        className="button secondary"
-                        onClick={() =>
-                          setBatch(
-                            missing.map((p: Row) => String(p.employee_id)),
-                          )
-                        }
-                      >
-                        Select all missing
-                      </button>
-                      <button
-                        className="button primary"
-                        disabled={!validBatch.length || coverage.isFetching}
-                        onClick={() => setConfirm(true)}
-                      >
-                        <Plus size={16} />
-                        Prepare {validBatch.length || ""} requirements
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <EmptyState
-                    title="No missing requirements"
-                    description="Today’s setup is complete. Check Submission status to see who has sent their report."
-                    action={
-                      <button
-                        className="button secondary"
-                        onClick={() => setTab("status")}
-                      >
-                        View submission status
-                      </button>
-                    }
-                  />
-                )}
-              </section>
-            </>
-          )}
-        </>
-      )}
-      {tab !== "setup" && (
-        <div className="report-filters">
-          <label className="field">
-            {tab === "team" ? "From date" : "Reporting date"}
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              max={today()}
-            />
-          </label>
-          {tab === "team" && (
-            <>
-              <label className="field">
-                To date
-                <input
-                  type="date"
-                  value={end}
-                  min={date}
-                  max={today()}
-                  onChange={(e) => setEnd(e.target.value)}
-                />
-              </label>
-              {a.data.directoryAvailable && (
-                <Combobox
-                  label="Employee"
-                  value={employee}
-                  onChange={setEmployee}
-                  options={[
-                    { value: "", label: "Everyone" },
-                    ...a.data.people
-                      .filter((p) => p.role === "employee")
-                      .map((p) => ({
-                        value: String(p.id),
-                        label: p.full_name,
-                      })),
-                  ]}
-                />
-              )}
-            </>
-          )}
-        </div>
-      )}
-      {tab === "mine" &&
-        (requirements.isPending ? (
-          <Skeleton />
-        ) : requirements.error ? (
-          <ErrorState
-            error={requirements.error}
-            retry={() => requirements.refetch()}
-          />
-        ) : !requirement ? (
-          <EmptyState
-            title="This reporting day isn’t ready yet"
-            description="Ask your manager to prepare today’s requirement, or recover a missing historical day. You do not need to know a requirement number."
-            action={
+      <p className="notice">
+        {manager
+          ? "Manager reporting controls: prepare reporting days, track submissions, and assign reviewers."
+          : senior
+            ? "My reports are your own work. Reviews assigned to me contains junior entries awaiting your decision."
+            : "Your reports, history, and feedback. Review and manager controls are kept separate."}
+      </p>
+      <TabBar
+        label="Report views"
+        tabs={tabs.map((t) => ({ id: t.id, label: t.name }))}
+        value={tab}
+        onChange={setTab}
+      >
+        {tab === "setup" && (
+          <>
+            <div className="heading-actions section-space">
               <button
                 className="button secondary"
-                onClick={() => requirements.refetch()}
+                onClick={() => a.open("list_report_requirements")}
               >
-                Check again
+                View requirements
               </button>
-            }
-          />
-        ) : requirement.requirement_state === "exempt" ? (
-          <section className="card">
-            <StatusPill value="exempt" />
-            <h2>You don’t need to report for this day</h2>
-            <p>{requirement.exemption_reason}</p>
-          </section>
-        ) : own.isPending ? (
-          <Skeleton />
-        ) : own.error ? (
-          <ErrorState error={own.error} retry={() => own.refetch()} />
-        ) : !own.data ? (
-          <section className="card report-start">
-            <FileText size={38} />
-            <h2>What did you work on?</h2>
-            <p>
-              A reporting requirement exists for {dateLabel(date)}. You can
-              create your draft now.
-            </p>
-            <p className="muted">
-              Deadline: 4:30 PM Pakistan time. Late submissions remain marked as
-              late.
-            </p>
-            <button
-              className="button primary"
-              onClick={() =>
-                a.open(
-                  "create_daily_report_draft",
-                  { requirement_id: requirement.id },
-                  { entries: [] },
-                )
-              }
-            >
-              <Plus size={16} />
-              Write my report
-            </button>
-          </section>
-        ) : (
-          <section className="card">
-            <div className="section-heading">
+              <button
+                className="button secondary"
+                onClick={() => a.open("recover_historical_report_requirement")}
+              >
+                Recover missing reporting day
+              </button>
+            </div>
+            <section className="report-intro card">
+              <span className="feature-symbol">
+                <ShieldCheck size={26} />
+              </span>
               <div>
-                <h2>Your report · {dateLabel(date)}</h2>
-                <StatusPill
-                  value={own.data.revision.submitted_at ? "submitted" : "draft"}
-                />
+                <h2>Is everyone ready to report?</h2>
+                <p>
+                  Requirements say who needs to report today. Creating them does
+                  not submit anyone’s work.
+                </p>
               </div>
-              {!own.data.revision.submitted_at ? (
-                <button
-                  className="button primary"
-                  disabled={!own.data.revision.entries.length}
-                  onClick={() =>
-                    a.open("submit_my_daily_report", {
-                      revision_id: own.data!.revision.id,
-                    })
-                  }
-                >
-                  <Send size={16} />
-                  Submit report
-                </button>
-              ) : (
+              <span className="badge">{dateLabel(today())} · Pakistan</span>
+            </section>
+            {coverage.isPending ? (
+              <Skeleton />
+            ) : coverage.error ? (
+              <ErrorState
+                error={coverage.error}
+                retry={() => coverage.refetch()}
+              />
+            ) : (
+              <>
+                <div className="stats-grid three">
+                  <StatCard
+                    label="Active employees"
+                    value={coverage.data?.expected_employee_count ?? 0}
+                  />
+                  <StatCard
+                    label="Requirements found"
+                    value={coverage.data?.existing_requirement_count ?? 0}
+                    icon={<CheckCircle2 size={18} />}
+                  />
+                  <StatCard
+                    label="Missing requirements"
+                    value={coverage.data?.missing_employee_count ?? 0}
+                  />
+                </div>
+                <section className="card">
+                  <div className="section-heading">
+                    <h2>
+                      {missing.length
+                        ? "Prepare missing reporting days"
+                        : "Everyone is set for today"}
+                    </h2>
+                    <button
+                      className="button secondary"
+                      onClick={() => coverage.refetch()}
+                    >
+                      Refresh check
+                    </button>
+                  </div>
+                  {missing.length ? (
+                    <>
+                      <p>
+                        Select employees below. Their leave and holiday
+                        exemptions are calculated by the backend.
+                      </p>
+                      <MultiSelect
+                        label="Employees needing a requirement"
+                        values={validBatch}
+                        onChange={setBatch}
+                        options={missing.map((p: Row) => ({
+                          value: String(p.employee_id),
+                          label: p.employee_name,
+                        }))}
+                      />
+                      <div className="form-actions">
+                        <button
+                          className="button secondary"
+                          onClick={() =>
+                            setBatch(
+                              missing.map((p: Row) => String(p.employee_id)),
+                            )
+                          }
+                        >
+                          Select all missing
+                        </button>
+                        <button
+                          className="button primary"
+                          disabled={!validBatch.length || coverage.isFetching}
+                          onClick={() => setConfirm(true)}
+                        >
+                          <Plus size={16} />
+                          Prepare {validBatch.length || ""} requirements
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <EmptyState
+                      title="No missing requirements"
+                      description="Today’s setup is complete. Check Submission status to see who has sent their report."
+                      action={
+                        <button
+                          className="button secondary"
+                          onClick={() => setTab("status")}
+                        >
+                          View submission status
+                        </button>
+                      }
+                    />
+                  )}
+                </section>
+              </>
+            )}
+          </>
+        )}
+        {tab !== "setup" && tab !== "review" && (
+          <div className="report-filters">
+            <label className="field">
+              {tab === "team" ? "From date" : "Reporting date"}
+              <input
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                max={today()}
+              />
+            </label>
+            {tab === "team" && (
+              <>
+                <label className="field">
+                  To date
+                  <input
+                    type="date"
+                    value={end}
+                    min={date}
+                    max={today()}
+                    onChange={(e) => setEnd(e.target.value)}
+                  />
+                </label>
+                {manager && a.data.directoryAvailable && (
+                  <Combobox
+                    label="Employee"
+                    value={employee}
+                    onChange={setEmployee}
+                    options={[
+                      { value: "", label: "Everyone" },
+                      ...a.data.people
+                        .filter((p) => p.role === "employee")
+                        .map((p) => ({
+                          value: String(p.id),
+                          label: p.full_name,
+                        })),
+                    ]}
+                  />
+                )}
+              </>
+            )}
+          </div>
+        )}
+        {tab === "mine" &&
+          (requirements.isPending ? (
+            <Skeleton />
+          ) : requirements.error ? (
+            <ErrorState
+              error={requirements.error}
+              retry={() => requirements.refetch()}
+            />
+          ) : !requirement ? (
+            <EmptyState
+              title="This reporting day isn’t ready yet"
+              description="Ask your manager to prepare today’s requirement, or recover a missing historical day. You do not need to know a requirement number."
+              action={
                 <button
                   className="button secondary"
-                  onClick={() =>
-                    a.open("create_my_report_correction", {
-                      revision_id: own.data!.revision.id,
-                    })
-                  }
+                  onClick={() => requirements.refetch()}
                 >
-                  Start a correction
+                  Check again
                 </button>
-              )}
-            </div>
-            {own.data.revision.entries.map((entry: Row, i: number) => (
-              <article className="report-entry" key={entry.id}>
-                <div className="section-heading">
-                  <h3>
-                    {entry.task_id
-                      ? a.task(entry.task_id)
-                      : entry.project_id
-                        ? a.project(entry.project_id)
-                        : `General update ${i + 1}`}
-                  </h3>
-                  {!own.data!.revision.submitted_at && (
-                    <button
-                      className="text-button"
-                      onClick={() =>
-                        a.open(
-                          "update_my_draft_entry",
-                          { entry_id: entry.id },
-                          entry,
-                        )
-                      }
-                    >
-                      Edit
-                    </button>
-                  )}
-                </div>
-                <div className="report-entry-columns">
-                  <div>
-                    <small>Completed</small>
-                    <p>{entry.completed_work}</p>
-                  </div>
-                  <div>
-                    <small>Remaining</small>
-                    <p>{entry.remaining_work}</p>
-                  </div>
-                </div>
-                {entry.blocker_note && (
-                  <p className="notice">Blocker: {entry.blocker_note}</p>
-                )}
-                {a.data.user.seniority === "junior" && (
-                  <small>
-                    {entry.reviewer_id
-                      ? "A senior reviewer is assigned."
-                      : "Needs a senior reviewer before submission."}
-                  </small>
-                )}
-                {!own.data!.revision.submitted_at && (
-                  <button
-                    className="text-button danger"
-                    onClick={() =>
-                      a.open("remove_my_draft_entry", { entry_id: entry.id })
-                    }
-                  >
-                    Remove entry
-                  </button>
-                )}
-              </article>
-            ))}
-            {!own.data.revision.submitted_at && (
+              }
+            />
+          ) : requirement.requirement_state === "exempt" ? (
+            <section className="card">
+              <StatusPill value="exempt" />
+              <h2>You don’t need to report for this day</h2>
+              <p>{requirement.exemption_reason}</p>
+            </section>
+          ) : own.isPending ? (
+            <Skeleton />
+          ) : own.error ? (
+            <ErrorState error={own.error} retry={() => own.refetch()} />
+          ) : !own.data ? (
+            <section className="card report-start">
+              <FileText size={38} />
+              <h2>What did you work on?</h2>
+              <p>
+                A reporting requirement exists for {dateLabel(date)}. You can
+                create your draft now.
+              </p>
+              <p className="muted">
+                Deadline: 4:30 PM Pakistan time. Late submissions remain marked
+                as late.
+              </p>
               <button
-                className="button secondary dashed full"
+                className="button primary"
                 onClick={() =>
-                  a.open("add_my_draft_entry", {
-                    revision_id: own.data!.revision.id,
-                  })
+                  a.open(
+                    "create_daily_report_draft",
+                    { requirement_id: requirement.id, __work_date: date },
+                    { entries: [] },
+                  )
                 }
               >
                 <Plus size={16} />
-                Add work update
+                Write report
               </button>
-            )}
-            <div className="form-actions">
-              {own.data.revision.submitted_at && (
-                <button
-                  className="button secondary"
-                  onClick={() =>
-                    a.open("get_my_report_reviews", {
-                      revision_id: own.data!.revision.id,
-                    })
-                  }
-                >
-                  Read feedback
-                </button>
+            </section>
+          ) : (
+            <section className="card">
+              <div className="section-heading">
+                <div>
+                  <h2>
+                    {reportStateActions[state]} · {dateLabel(date)}
+                  </h2>
+                  <StatusPill
+                    value={
+                      own.data.revision.submitted_at ? "submitted" : "draft"
+                    }
+                  />
+                </div>
+                {!own.data.revision.submitted_at ? (
+                  <button
+                    className="button primary"
+                    disabled={!own.data.revision.entries.length}
+                    onClick={() =>
+                      a.open("submit_my_daily_report", {
+                        revision_id: own.data!.revision.id,
+                        __work_date: date,
+                      })
+                    }
+                  >
+                    <Send size={16} />
+                    Submit report
+                  </button>
+                ) : state === "changes_requested" ? (
+                  <button
+                    className="button primary"
+                    onClick={() =>
+                      a.open("create_my_report_correction", {
+                        revision_id: own.data!.revision.id,
+                        __work_date: date,
+                      })
+                    }
+                  >
+                    Revise report
+                  </button>
+                ) : null}
+              </div>
+              {own.data.revision.submitted_at && reviews.isPending && (
+                <Skeleton count={1} />
               )}
-              {senior && !own.data.revision.submitted_at && (
-                <button
-                  className="button secondary"
-                  onClick={() =>
-                    a.open("add_my_report_contribution", {
-                      revision_id: own.data!.revision.id,
-                    })
-                  }
-                >
-                  Include a junior’s approved entry
-                </button>
+              {reviews.error && (
+                <ErrorState
+                  error={reviews.error}
+                  retry={() => reviews.refetch()}
+                />
               )}
-            </div>
-          </section>
-        ))}
-      {tab === "team" && (
-        <section className="card">
-          {submitted.isPending ? (
-            <Skeleton />
-          ) : submitted.error ? (
-            <ErrorState
-              error={submitted.error}
-              retry={() => submitted.refetch()}
-            />
-          ) : (
-            <DataTable
-              name={`Team reports-${a.data.user.id}`}
-              rows={submitted.data ?? []}
-              columns={[
-                { accessorKey: "employee_name", header: "Employee" },
-                {
-                  accessorKey: "work_date",
-                  header: "Reporting day",
-                  cell: ({ getValue }) => dateLabel(getValue()),
-                },
-                {
-                  accessorKey: "report_type",
-                  header: "Report type",
-                  cell: ({ getValue }) => human(getValue()),
-                },
-                {
-                  accessorKey: "is_late",
-                  header: "Timing",
-                  cell: ({ getValue }) => (
-                    <StatusPill value={getValue() ? "late" : "on_time"} />
-                  ),
-                },
-                {
-                  id: "open",
-                  header: "",
-                  cell: ({ row }) => (
-                    <button
-                      className="button secondary small"
-                      onClick={() => setSelected(row.original)}
-                    >
-                      Read report
-                    </button>
-                  ),
-                },
-              ]}
-            />
-          )}
-        </section>
-      )}
-      {tab === "status" && (
-        <section className="card">
-          {statuses.isPending ? (
-            <Skeleton />
-          ) : statuses.error ? (
-            <ErrorState
-              error={statuses.error}
-              retry={() => statuses.refetch()}
-            />
-          ) : (
-            <>
-              <p className="notice">
-                This list reflects existing requirement records. Use Today’s
-                setup to check for missing records.
-              </p>
-              <DataTable
-                name="Reporting status"
-                rows={statuses.data ?? []}
-                columns={[
-                  { accessorKey: "employee_name", header: "Employee" },
-                  {
-                    accessorKey: "status",
-                    header: "Status",
-                    cell: ({ getValue }) => <StatusPill value={getValue()} />,
-                  },
-                  {
-                    accessorKey: "exemption_reason",
-                    header: "Exemption",
-                    cell: ({ getValue }) => getValue() ?? "—",
-                  },
-                  {
-                    accessorKey: "has_draft",
-                    header: "Draft started",
-                    cell: ({ getValue }) => (getValue() ? "Yes" : "No"),
-                  },
-                  {
-                    accessorKey: "is_late",
-                    header: "Late submission",
-                    cell: ({ getValue }) => (getValue() ? "Yes" : "No"),
-                  },
-                  {
-                    id: "open",
-                    header: "",
-                    cell: ({ row }) =>
-                      row.original.submitted_revision_id ? (
-                        <button
-                          className="button secondary small"
-                          onClick={() =>
-                            setSelected({
-                              ...row.original,
-                              revision_id: row.original.submitted_revision_id,
-                            })
-                          }
-                        >
-                          Read report
-                        </button>
-                      ) : null,
-                  },
-                ]}
-              />
-            </>
-          )}
-        </section>
-      )}
-      {tab === "review" && (
-        <section className="card">
-          <div className="section-heading">
-            <h2>
-              {manager ? "Entries waiting for a senior" : "Your review inbox"}
-            </h2>
-          </div>
-          <p>
-            {manager
-              ? "General junior entries need an assigned senior before submission. Task-linked entries inherit their task reviewer."
-              : "Read the submitted work, then approve it or explain the changes needed."}
-          </p>
-          {queue.isPending ? (
-            <Skeleton />
-          ) : queue.error ? (
-            <ErrorState error={queue.error} retry={() => queue.refetch()} />
-          ) : (
-            <DataTable
-              name={`Review inbox-${a.data.user.id}`}
-              rows={(queue.data ?? []).filter(
-                (r) => !date || r.work_date === date,
-              )}
-              columns={[
-                { accessorKey: "employee_name", header: "Employee" },
-                {
-                  accessorKey: "work_date",
-                  header: "Date",
-                  cell: ({ getValue }) => dateLabel(getValue()),
-                },
-                {
-                  accessorKey: manager ? "project_name" : "completed_work",
-                  header: manager ? "Project" : "Work completed",
-                  cell: ({ getValue }) => getValue() ?? "General update",
-                },
-                {
-                  id: "review",
-                  header: "",
-                  cell: ({ row }) => (
-                    <button
-                      className="button primary small"
-                      onClick={() =>
-                        a.open(
-                          manager
-                            ? "assign_general_entry_reviewer"
-                            : "review_report_entry",
-                          {
-                            entry_id: row.original.entry_id,
-                            ...(!manager ? { __preview: row.original } : {}),
-                          },
-                        )
-                      }
-                    >
-                      {manager ? "Choose reviewer" : "Review entry"}
-                    </button>
-                  ),
-                },
-              ]}
-            />
-          )}
-        </section>
-      )}
-      <Modal
-        open={confirm}
-        onClose={() => setConfirm(false)}
-        title={`Prepare ${validBatch.length} reporting requirements?`}
-        description="The backend will check leave and holidays for each selected employee. Existing reports are not submitted or changed."
-        busy={busy}
-      >
-        <ul>
-          {validBatch.map((id) => (
-            <li key={id}>
-              {
-                missing.find((p: Row) => String(p.employee_id) === id)
-                  ?.employee_name
-              }
-            </li>
-          ))}
-        </ul>
-        {batchError && (
-          <p role="alert" className="field-error">
-            {batchError}
-          </p>
-        )}
-        <button
-          className="button primary"
-          disabled={busy || !validBatch.length}
-          onClick={() => void prepare()}
-        >
-          {busy ? "Preparing…" : "Confirm preparation"}
-        </button>
-      </Modal>
-      {selected && (
-        <Drawer
-          open
-          onClose={() => setSelected(null)}
-          title={`${selected.employee_name ?? "Employee"}’s report`}
-          description={dateLabel(selected.work_date)}
-        >
-          {detail.isPending ? (
-            <Skeleton />
-          ) : detail.error ? (
-            <ErrorState error={detail.error} retry={() => detail.refetch()} />
-          ) : (
-            <>
-              <StatusPill value={detail.data?.is_late ? "late" : "on_time"} />
-              {(detail.data?.entries ?? []).map((entry: Row) => (
+              {reviews.data?.map((review) => (
+                <article className="report-entry" key={review.id}>
+                  <StatusPill value={review.decision} />
+                  <p>{review.feedback ?? "No additional feedback."}</p>
+                  <small>Reviewed by {a.person(review.reviewer_id)}</small>
+                </article>
+              ))}
+              {own.data.revision.entries.map((entry: Row, i: number) => (
                 <article className="report-entry" key={entry.id}>
-                  <h3>
-                    {entry.task_id
-                      ? a.task(entry.task_id)
-                      : entry.project_id
-                        ? a.project(entry.project_id)
-                        : "General daily update"}
-                  </h3>
-                  <small>Completed work</small>
-                  <p>{entry.completed_work}</p>
-                  <small>Remaining work</small>
-                  <p>{entry.remaining_work}</p>
+                  <div className="section-heading">
+                    <h3>
+                      {entry.task_id
+                        ? a.task(entry.task_id)
+                        : entry.project_id
+                          ? a.project(entry.project_id)
+                          : `General update ${i + 1}`}
+                    </h3>
+                    {!own.data!.revision.submitted_at && (
+                      <button
+                        className="text-button"
+                        onClick={() =>
+                          a.open(
+                            "update_my_draft_entry",
+                            { entry_id: entry.id },
+                            entry,
+                          )
+                        }
+                      >
+                        Edit
+                      </button>
+                    )}
+                    {!own.data!.revision.submitted_at && (
+                      <button
+                        className="text-button danger"
+                        onClick={() =>
+                          a.open("remove_my_draft_entry", {
+                            entry_id: entry.id,
+                          })
+                        }
+                      >
+                        Remove entry
+                      </button>
+                    )}
+                  </div>
+                  <div className="report-entry-columns">
+                    <div>
+                      <small>Completed</small>
+                      <p>{entry.completed_work}</p>
+                    </div>
+                    <div>
+                      <small>Remaining</small>
+                      <p>{entry.remaining_work}</p>
+                    </div>
+                  </div>
                   {entry.blocker_note && (
-                    <p className="notice">{entry.blocker_note}</p>
+                    <p className="notice">Blocker: {entry.blocker_note}</p>
                   )}
-                  {manager && detail.data?.report_type === "junior_update" && (
+                  {a.data.user.seniority === "junior" && (
+                    <small>
+                      {entry.reviewer_id
+                        ? "A senior reviewer is assigned."
+                        : "Needs a senior reviewer before submission."}
+                    </small>
+                  )}
+                  {!own.data!.revision.submitted_at && (
                     <button
-                      className="text-button"
+                      className="text-button danger"
                       onClick={() =>
-                        a.open("reassign_report_entry_reviewer", {
-                          entry_id: entry.id,
-                        })
+                        a.open("remove_my_draft_entry", { entry_id: entry.id })
                       }
                     >
-                      Change assigned reviewer
+                      Remove entry
                     </button>
                   )}
                 </article>
               ))}
-              {(detail.data?.contributions ?? []).length > 0 && (
-                <>
-                  <h3>Included junior contributions</h3>
-                  {detail.data!.contributions.map((c: Row) => (
-                    <article className="report-entry" key={c.contribution_id}>
-                      <strong>{c.employee_name}</strong>
-                      <p>{c.entry.completed_work}</p>
-                    </article>
-                  ))}
-                </>
+              {!own.data.revision.submitted_at && (
+                <button
+                  className="button secondary dashed full"
+                  onClick={() =>
+                    a.open("add_my_draft_entry", {
+                      revision_id: own.data!.revision.id,
+                      __work_date: date,
+                    })
+                  }
+                >
+                  <Plus size={16} />
+                  Add work update
+                </button>
               )}
-            </>
+              <div className="form-actions">
+                {own.data.revision.submitted_at && (
+                  <button
+                    className="button secondary"
+                    onClick={() =>
+                      a.open("get_my_report_reviews", {
+                        revision_id: own.data!.revision.id,
+                        __work_date: date,
+                      })
+                    }
+                  >
+                    Read feedback
+                  </button>
+                )}
+              </div>
+              {senior && (
+                <ReportContributions
+                  revisionId={own.data.revision.id}
+                  day={date}
+                  submitted={!!own.data.revision.submitted_at}
+                />
+              )}
+            </section>
+          ))}
+        {tab === "team" && (
+          <section className="card">
+            {submitted.isPending ? (
+              <Skeleton />
+            ) : submitted.error ? (
+              <ErrorState
+                error={submitted.error}
+                retry={() => submitted.refetch()}
+              />
+            ) : (
+              <DataTable
+                name={`Team reports-${a.data.user.id}`}
+                rows={submitted.data ?? []}
+                columns={[
+                  { accessorKey: "employee_name", header: "Employee" },
+                  {
+                    accessorKey: "work_date",
+                    header: "Reporting day",
+                    cell: ({ getValue }) => dateLabel(getValue()),
+                  },
+                  {
+                    accessorKey: "report_type",
+                    header: "Report type",
+                    cell: ({ getValue }) => human(getValue()),
+                  },
+                  {
+                    accessorKey: "is_late",
+                    header: "Timing",
+                    cell: ({ getValue }) => (
+                      <StatusPill value={getValue() ? "late" : "on_time"} />
+                    ),
+                  },
+                  {
+                    id: "open",
+                    header: "",
+                    cell: ({ row }) => (
+                      <button
+                        className="button secondary small"
+                        onClick={() => setSelected(row.original)}
+                      >
+                        Read report
+                      </button>
+                    ),
+                  },
+                ]}
+              />
+            )}
+          </section>
+        )}
+        {tab === "status" && (
+          <section className="card">
+            {statuses.isPending ? (
+              <Skeleton />
+            ) : statuses.error ? (
+              <ErrorState
+                error={statuses.error}
+                retry={() => statuses.refetch()}
+              />
+            ) : (
+              <>
+                <p className="notice">
+                  This list reflects existing requirement records. Use Today’s
+                  setup to check for missing records.
+                </p>
+                <DataTable
+                  name="Reporting status"
+                  rows={statuses.data ?? []}
+                  columns={[
+                    { accessorKey: "employee_name", header: "Employee" },
+                    {
+                      accessorKey: "status",
+                      header: "Status",
+                      cell: ({ getValue }) => <StatusPill value={getValue()} />,
+                    },
+                    {
+                      accessorKey: "exemption_reason",
+                      header: "Exemption",
+                      cell: ({ getValue }) => getValue() ?? "—",
+                    },
+                    {
+                      accessorKey: "has_draft",
+                      header: "Draft started",
+                      cell: ({ getValue }) => (getValue() ? "Yes" : "No"),
+                    },
+                    {
+                      accessorKey: "is_late",
+                      header: "Late submission",
+                      cell: ({ getValue }) => (getValue() ? "Yes" : "No"),
+                    },
+                    {
+                      id: "open",
+                      header: "",
+                      cell: ({ row }) =>
+                        row.original.submitted_revision_id ? (
+                          <button
+                            className="button secondary small"
+                            onClick={() =>
+                              setSelected({
+                                ...row.original,
+                                revision_id: row.original.submitted_revision_id,
+                              })
+                            }
+                          >
+                            Read report
+                          </button>
+                        ) : null,
+                    },
+                  ]}
+                />
+              </>
+            )}
+          </section>
+        )}
+        {tab === "review" && (
+          <section className="card">
+            <div className="section-heading">
+              <h2>
+                {manager ? "Entries waiting for a senior" : "Your review inbox"}
+              </h2>
+            </div>
+            <p>
+              {manager
+                ? "General junior entries need an assigned senior before submission. Task-linked entries inherit their task reviewer."
+                : "All pending entries assigned to you, including earlier reporting days. Read the work, then approve it or explain the changes needed."}
+            </p>
+            {queue.isPending ? (
+              <Skeleton />
+            ) : queue.error ? (
+              <ErrorState error={queue.error} retry={() => queue.refetch()} />
+            ) : (
+              <DataTable
+                name={`Review inbox-${a.data.user.id}`}
+                rows={queue.data ?? []}
+                columns={[
+                  { accessorKey: "employee_name", header: "Employee" },
+                  {
+                    accessorKey: "work_date",
+                    header: "Date",
+                    cell: ({ getValue }) => dateLabel(getValue()),
+                  },
+                  {
+                    accessorKey: manager ? "project_name" : "completed_work",
+                    header: manager ? "Project" : "Work completed",
+                    cell: ({ getValue }) => getValue() ?? "General update",
+                  },
+                  {
+                    id: "review",
+                    header: "",
+                    cell: ({ row }) => (
+                      <button
+                        className="button primary small"
+                        onClick={() =>
+                          a.open(
+                            manager
+                              ? "assign_general_entry_reviewer"
+                              : "review_report_entry",
+                            {
+                              entry_id: row.original.entry_id,
+                              ...(!manager ? { __preview: row.original } : {}),
+                            },
+                          )
+                        }
+                      >
+                        {manager ? "Choose reviewer" : "Review entry"}
+                      </button>
+                    ),
+                  },
+                ]}
+              />
+            )}
+          </section>
+        )}
+        <Modal
+          open={confirm}
+          onClose={() => setConfirm(false)}
+          title={`Prepare ${validBatch.length} reporting requirements?`}
+          description="The backend will check leave and holidays for each selected employee. Existing reports are not submitted or changed."
+          busy={busy}
+        >
+          <ul>
+            {validBatch.map((id) => (
+              <li key={id}>
+                {
+                  missing.find((p: Row) => String(p.employee_id) === id)
+                    ?.employee_name
+                }
+              </li>
+            ))}
+          </ul>
+          {batchError && (
+            <p role="alert" className="field-error">
+              {batchError}
+            </p>
           )}
-        </Drawer>
-      )}
+          <button
+            className="button primary"
+            disabled={busy || !validBatch.length}
+            onClick={() => void prepare()}
+          >
+            {busy ? "Preparing…" : "Confirm preparation"}
+          </button>
+        </Modal>
+        {selected && (
+          <Drawer
+            open
+            onClose={() => setSelected(null)}
+            title={`${selected.employee_name ?? "Employee"}’s report`}
+            description={dateLabel(selected.work_date)}
+          >
+            {detail.isPending ? (
+              <Skeleton />
+            ) : detail.error ? (
+              <ErrorState error={detail.error} retry={() => detail.refetch()} />
+            ) : (
+              <>
+                <StatusPill value={detail.data?.is_late ? "late" : "on_time"} />
+                {(detail.data?.entries ?? []).map((entry: Row) => (
+                  <article className="report-entry" key={entry.id}>
+                    <h3>
+                      {entry.task_id
+                        ? a.task(entry.task_id)
+                        : entry.project_id
+                          ? a.project(entry.project_id)
+                          : "General daily update"}
+                    </h3>
+                    <small>Completed work</small>
+                    <p>{entry.completed_work}</p>
+                    <small>Remaining work</small>
+                    <p>{entry.remaining_work}</p>
+                    {entry.blocker_note && (
+                      <p className="notice">{entry.blocker_note}</p>
+                    )}
+                    {manager &&
+                      detail.data?.report_type === "junior_update" && (
+                        <button
+                          className="text-button"
+                          onClick={() =>
+                            a.open("reassign_report_entry_reviewer", {
+                              entry_id: entry.id,
+                            })
+                          }
+                        >
+                          Change assigned reviewer
+                        </button>
+                      )}
+                  </article>
+                ))}
+                {(detail.data?.contributions ?? []).length > 0 && (
+                  <>
+                    <h3>Included junior contributions</h3>
+                    {detail.data!.contributions.map((c: Row) => (
+                      <article className="report-entry" key={c.contribution_id}>
+                        <strong>{c.employee_name}</strong>
+                        <p>{c.entry.completed_work}</p>
+                      </article>
+                    ))}
+                  </>
+                )}
+              </>
+            )}
+          </Drawer>
+        )}
+      </TabBar>
     </>
   );
 }
@@ -4981,6 +6969,9 @@ export default function Settings({
 ## src/pages/Tasks.tsx
 
 ```tsx
+import { useResponsibleBlockers } from "../services/notifications";
+import { useProgress, aggregateProgress } from "../services/progress";
+import { TaskDetails } from "../components/TaskDetails";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -4995,6 +6986,7 @@ import { useApp } from "../lib/context";
 import { dateLabel, overdue, errorText } from "../lib/utils";
 import { request, previewMode } from "../services/api";
 import {
+  EmptyState,
   Avatar,
   Combobox,
   Drawer,
@@ -5011,9 +7003,21 @@ export default function Tasks() {
   const a = useApp(),
     toast = useToast();
   const [params, setParams] = useSearchParams();
-  const [project, setProject] = useState(params.get("project") ?? ""),
-    [status, setStatus] = useState(""),
-    [mine, setMine] = useState(a.data.user.role === "employee");
+  const project = params.get("project") ?? "",
+    status = params.get("status") ?? "";
+  const mine = params.has("mine")
+    ? params.get("mine") === "true"
+    : a.data.user.role === "employee";
+  const filter = (key: string, value: string) =>
+    setParams((old) => {
+      const next = new URLSearchParams(old);
+      if (value) next.set(key, value);
+      else next.delete(key);
+      return next;
+    });
+  const setProject = (value: string) => filter("project", value),
+    setStatus = (value: string) => filter("status", value),
+    setMine = (value: boolean) => filter("mine", String(value));
   const [bulk, setBulk] = useState<Row[]>([]),
     [reason, setReason] = useState(""),
     [busy, setBusy] = useState(false),
@@ -5021,18 +7025,26 @@ export default function Tasks() {
   const selected = a.data.tasks.find(
     (t) => t.id === Number(params.get("task")),
   );
+  const responsible = useResponsibleBlockers();
+  const progressQuery = useProgress(
+    a.data.projects.filter((p) => p.status !== "archived").map((p) => p.id),
+  );
+  const blockedIds = aggregateProgress(progressQuery.data ?? []).blockedIds;
   const tasks = a.data.tasks.filter(
     (t) =>
+      (params.get("blocked") !== "true" || blockedIds.includes(t.id)) &&
+      (params.get("main") !== "true" || !t.parent_task_id) &&
       (!project || String(t.project_id) === project) &&
       (!status || t.status === status) &&
       (!mine || t.assignee_id === a.data.user.id),
   );
   const manager = a.data.user.role === "admin_manager";
   const choose = (t: Task) =>
-    setParams({ task: String(t.id), ...(project ? { project } : {}) });
-  useEffect(() => {
-    setProject(params.get("project") ?? "");
-  }, [params.get("project")]);
+    setParams((old) => {
+      const next = new URLSearchParams(old);
+      next.set("task", String(t.id));
+      return next;
+    });
   async function archive() {
     setBusy(true);
     setFailure("");
@@ -5057,6 +7069,28 @@ export default function Tasks() {
   }
   return (
     <>
+      {params.has("task") && !selected && (
+        <EmptyState
+          title="Task unavailable"
+          description="This task may be archived or no longer available to your account."
+          action={
+            <button
+              className="button secondary"
+              onClick={() =>
+                setParams((old) => {
+                  const next = new URLSearchParams(old);
+                  next.delete("task");
+                  next.delete("tab");
+                  next.delete("blocker");
+                  return next;
+                })
+              }
+            >
+              Back to available tasks
+            </button>
+          }
+        />
+      )}
       <div className="page-heading">
         <div>
           <span className="eyebrow">Make space for meaningful work</span>
@@ -5064,7 +7098,6 @@ export default function Tasks() {
           <p>Plan, focus, and move your work forward.</p>
         </div>
         <div className="heading-actions">
-          <WorkflowMenu area="Tasks" />
           {manager && (
             <button
               className="button primary"
@@ -5108,6 +7141,22 @@ export default function Tasks() {
         />
       </div>
       <section className="card">
+        {params.get("main") === "true" && (
+          <p className="notice">
+            Showing non-archived main tasks, matching the dashboard completion
+            scope.{" "}
+            <button
+              className="text-button"
+              onClick={() => {
+                const next = new URLSearchParams(params);
+                next.delete("main");
+                setParams(next);
+              }}
+            >
+              Include subtasks
+            </button>
+          </p>
+        )}
         <div className="filter-row">
           <Combobox
             label="Project"
@@ -5178,6 +7227,13 @@ export default function Tasks() {
                   onClick={() => choose(row.original as Task)}
                 >
                   <strong>{row.original.title}</strong>
+                  {row.original.assignee_id === a.data.user.id &&
+                    !!responsible.data?.length && (
+                      <small className="blocking-signal">
+                        You are responsible for {responsible.data.length} open
+                        blocker{responsible.data.length === 1 ? "" : "s"}
+                      </small>
+                    )}
                   <small>
                     {row.original.parent_task_id ? "Subtask" : "Main task"} ·{" "}
                     {row.original.progress_percent}% complete
@@ -5258,167 +7314,15 @@ export default function Tasks() {
         />
       </section>
       {selected && (
-        <Drawer
-          open
-          onClose={() => {
-            params.delete("task");
-            setParams(params);
+        <TaskDetails
+          task={selected}
+          close={() => {
+            const next = new URLSearchParams(params);
+            next.delete("task");
+            next.delete("tab");
+            setParams(next);
           }}
-          title={selected.title}
-          description={a.project(selected.project_id)}
-        >
-          <div className="detail-meta">
-            <StatusPill value={selected.status} />
-            <PriorityBadge value={selected.priority} />
-            <span>{dateLabel(selected.due_at)}</span>
-          </div>
-          <p>{selected.description ?? "No description yet."}</p>
-          <div className="assignee-card">
-            <Avatar name={a.person(selected.assignee_id)} />
-            <div>
-              <small>Assigned to</small>
-              <strong>{a.person(selected.assignee_id)}</strong>
-            </div>
-          </div>
-          <div className="progress-line">
-            <span>Progress</span>
-            <strong>{selected.progress_percent}%</strong>
-          </div>
-          <progress max={100} value={selected.progress_percent} />
-          <div className="action-grid">
-            {selected.assignee_id === a.data.user.id && (
-              <>
-                <button
-                  className="button secondary"
-                  onClick={() =>
-                    a.open(
-                      "update_task_progress",
-                      { task_id: selected.id },
-                      { progress_percent: selected.progress_percent },
-                    )
-                  }
-                >
-                  Update progress
-                </button>
-                <button
-                  className="button primary"
-                  disabled={
-                    selected.progress_percent !== 100 ||
-                    selected.status === "done" ||
-                    selected.status === "in_review"
-                  }
-                  onClick={() =>
-                    a.open("submit_task", { task_id: selected.id })
-                  }
-                >
-                  Submit for completion
-                </button>
-              </>
-            )}
-            {a.data.user.seniority === "senior" &&
-              !selected.parent_task_id &&
-              selected.assignee_id === a.data.user.id && (
-                <button
-                  className="button secondary"
-                  onClick={() =>
-                    a.open("create_subtask", { parent_task_id: selected.id })
-                  }
-                >
-                  Add subtask
-                </button>
-              )}
-            {manager && (
-              <>
-                <button
-                  className="button secondary"
-                  onClick={() =>
-                    a.open(
-                      "update_task_details",
-                      { task_id: selected.id },
-                      selected,
-                    )
-                  }
-                >
-                  Edit details
-                </button>
-                <button
-                  className="button secondary"
-                  onClick={() =>
-                    a.open("reassign_task", { task_id: selected.id })
-                  }
-                >
-                  Reassign task
-                </button>
-                {selected.parent_task_id && (
-                  <button
-                    className="button secondary"
-                    onClick={() =>
-                      a.open("change_subtask_reviewer", {
-                        task_id: selected.id,
-                      })
-                    }
-                  >
-                    Change reviewer
-                  </button>
-                )}
-              </>
-            )}
-            <button
-              className="button secondary"
-              onClick={() =>
-                a.open("get_task_submission_history", { task_id: selected.id })
-              }
-            >
-              Submissions & feedback
-            </button>
-            <button
-              className="button secondary"
-              onClick={() =>
-                a.open("get_task_progress_history", { task_id: selected.id })
-              }
-            >
-              Progress history
-            </button>
-            <button
-              className="button secondary"
-              onClick={() =>
-                a.open("list_task_comments", { task_id: selected.id })
-              }
-            >
-              Read comments
-            </button>
-            <button
-              className="button secondary"
-              onClick={() =>
-                a.open("create_task_comment", { task_id: selected.id })
-              }
-            >
-              Add comment
-            </button>
-            <button
-              className="button secondary"
-              onClick={() =>
-                a.open("create_task_blocker", { task_id: selected.id })
-              }
-            >
-              Report blocker
-            </button>
-            {manager && (
-              <button
-                className="button danger secondary"
-                onClick={() =>
-                  a.open("archive_task_endpoint", { task_id: selected.id })
-                }
-              >
-                Archive task
-              </button>
-            )}
-          </div>
-          <p className="notice">
-            Task status follows progress, submission and review. Completing a
-            checkbox does not bypass approval.
-          </p>
-        </Drawer>
+        />
       )}
       <Modal
         open={bulk.length > 0}
@@ -5466,6 +7370,7 @@ export default function Tasks() {
 ## src/pages/Team.tsx
 
 ```tsx
+import { EmployeeDirectory } from "../components/EmployeeDirectory";
 import { useState } from "react";
 import { Mail, Plus, Users, UserCheck } from "lucide-react";
 import { useApp } from "../lib/context";
@@ -5488,6 +7393,7 @@ export default function Team() {
   const members = a.data.people.filter(
     (p) => !specialty || String(p.specialty_id) === specialty,
   );
+  if (!manager) return <EmployeeDirectory />;
   return (
     <>
       <div className="page-heading">
@@ -5728,7 +7634,8 @@ export default function Team() {
 
 ## src/services/api.ts
 
-```typescript
+```ts
+import { directoryPeople } from "./directory";
 import type { Row, User, Project, Task, Workspace, Spec } from "./types";
 export const previewMode = import.meta.env.VITE_PREVIEW_MODE === "true";
 export class ApiError extends Error {
@@ -5855,7 +7762,7 @@ export async function workspace(
     all<Project>("/projects?include_archived=true", signal),
     user.role === "admin_manager" || previewMode
       ? all<User>("/users", signal)
-      : Promise.resolve([user]),
+      : directoryPeople(signal),
     all("/specialties", signal),
   ]);
   const visible = projects.filter((p) => p.status !== "archived");
@@ -5872,9 +7779,9 @@ export async function workspace(
     projects,
     people,
     specialties,
-    tasks: [...mains, ...children],
+    tasks: [...new Map([...mains, ...children].map((t) => [t.id, t])).values()],
     memberships: membershipGroups.flat(),
-    directoryAvailable: user.role === "admin_manager" || previewMode,
+    directoryAvailable: true,
   };
 }
 export const perform = (method: string, path: string, body?: unknown) =>
@@ -5884,7 +7791,7 @@ export const perform = (method: string, path: string, body?: unknown) =>
 
 ## src/services/catalog.ts
 
-```typescript
+```ts
 import routes from "./routes.json";
 import type { Spec, Schema, Operation, User, Row } from "./types";
 import { human } from "../lib/utils";
@@ -6098,7 +8005,8 @@ export function serialize(
 
 ## src/services/choices.ts
 
-```typescript
+```ts
+import { reportTaskChoices } from "./reportEligibility";
 import { all, pooled, request } from "./api";
 import { dateLabel, human } from "../lib/utils";
 import type { Choice, Operation, Row, Workspace } from "./types";
@@ -6129,19 +8037,16 @@ export async function choicesFor(
     field === "task_id" &&
     ["create_daily_report_draft", "add_my_draft_entry"].includes(op.name)
   ) {
-    const mains = (
-      await pooled(w.projects, (p) =>
-        all(`/projects/${p.id}/tasks?include_archived=true`, signal),
-      )
-    ).flat();
-    const children = (
-      await pooled(mains, (t) =>
-        all(`/tasks/${t.id}/subtasks?include_archived=true`, signal),
-      )
-    ).flat();
-    return [...mains, ...children].map((t) =>
-      option(t, t.title, w.projects.find((p) => p.id === t.project_id)?.name),
-    );
+    let day = v.work_date ?? v.__work_date;
+    if (!day && v.requirement_id) {
+      const reqs = await all("/report-requirements", signal);
+      day = reqs.find((r) => r.id === Number(v.requirement_id))?.work_date;
+    }
+    if (!day)
+      throw new Error(
+        "Open your report from Reports and select a reporting date first.",
+      );
+    return reportTaskChoices(w, day, signal);
   }
   if (["task_id", "parent_task_id"].includes(field))
     return w.tasks
@@ -6168,7 +8073,9 @@ export async function choicesFor(
       return [];
     let people = w.people;
     if (!["user_id", "employee_id", "expected_reviewer_id"].includes(field))
-      people = people.filter((p) => p.is_active && p.role === "employee");
+      people = people.filter(
+        (p) => p.is_active !== false && p.role === "employee",
+      );
     if (field.includes("reviewer"))
       people = people.filter((p) => p.seniority === "senior");
     if (field === "assignee_id" && op.name === "create_main_task")
@@ -6254,7 +8161,11 @@ export async function choicesFor(
     }
     let summaries = await all("/daily-reports/submitted", signal);
     if (field === "junior_entry_id")
-      summaries = summaries.filter((r) => r.report_type === "junior_update");
+      summaries = summaries.filter(
+        (r) =>
+          r.report_type === "junior_update" &&
+          (!v.__work_date || r.work_date === v.__work_date),
+      );
     if (
       (field === "revision_id" || field === "senior_revision_id") &&
       op.name !== "get_submitted_report" &&
@@ -6538,9 +8449,92 @@ export async function choicesFor(
 
 ```
 
+## src/services/directory.ts
+
+```ts
+import { request } from "./api";
+import type { User } from "./types";
+export interface DirectoryPage {
+  items: User[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+export function directory(
+  filters: {
+    q?: string;
+    specialty?: string;
+    level?: string;
+    offset?: number;
+  } = {},
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams({
+    limit: "20",
+    offset: String(filters.offset ?? 0),
+  });
+  for (const key of ["q", "specialty", "level"] as const)
+    if (filters[key]) query.set(key, filters[key]!);
+  return request<DirectoryPage>(
+    `/employees/directory?${query}`,
+    "GET",
+    undefined,
+    signal,
+  );
+}
+export async function directoryPeople(signal?: AbortSignal): Promise<User[]> {
+  const people: User[] = [];
+  for (let offset = 0; offset < 100000; offset += 100) {
+    const page = await request<DirectoryPage>(
+      `/employees/directory?limit=100&offset=${offset}`,
+      "GET",
+      undefined,
+      signal,
+    );
+    people.push(...page.items);
+    if (people.length >= page.total || page.items.length < 100) return people;
+  }
+  throw new Error("Directory is too large. Use the Team search.");
+}
+
+```
+
+## src/services/notifications.ts
+
+```ts
+import { useQuery } from "@tanstack/react-query";
+import { all, request } from "./api";
+import { useApp } from "../lib/context";
+import type { Row, Task } from "./types";
+export function useResponsibleBlockers() {
+  const a = useApp();
+  return useQuery({
+    queryKey: ["responsible-blockers", a.data.user.id],
+    queryFn: ({ signal }) => all("/blockers/responsible-for-me", signal),
+    refetchInterval: 30000,
+  });
+}
+export function notificationLink(n: Row, tasks: Task[]) {
+  const project =
+    n.project_id ?? tasks.find((t) => t.id === n.task_id)?.project_id;
+  if (n.task_id)
+    return `${project ? `/projects/${project}/tasks/${n.task_id}` : `/tasks?task=${n.task_id}`}${project ? "?" : "&"}tab=${n.blocker_id ? "blockers" : "overview"}${n.blocker_id ? `&blocker=${n.blocker_id}` : ""}`;
+  if (project)
+    return `/projects/${project}?section=${n.blocker_id ? "blockers" : "tasks"}${n.blocker_id ? "&blocker=" + n.blocker_id : ""}`;
+  if (n.report_id) return "/reports";
+  if (n.leave_request_id) return "/calendar";
+  return null;
+}
+export const markNotification = (id: number) =>
+  request(`/notifications/${id}/read`, "PATCH");
+export const markAllNotifications = () =>
+  request("/notifications/read-all", "PATCH");
+
+```
+
 ## src/services/preview.ts
 
-```typescript
+```ts
 import contract from "./preview-contract.json";
 import type { Row } from "./types";
 import { today, storage } from "../lib/utils";
@@ -6720,7 +8714,42 @@ export async function previewRequest(
       joined_at: day(-20) + "T08:00:00Z",
       left_at: null,
     }));
-  else if (p === "/users") result = samplePeople;
+  else if (p === "/employees/directory") {
+    const q = (url.searchParams.get("q") ?? "").toLowerCase(),
+      specialty = url.searchParams.get("specialty"),
+      level = url.searchParams.get("level");
+    const items = samplePeople
+      .map(({ id, full_name, role, seniority, specialty_id }) => ({
+        id,
+        full_name,
+        role,
+        seniority,
+        specialty_id,
+        specialty_name:
+          specialty_id === 1
+            ? "Frontend development"
+            : specialty_id === 2
+              ? "Product design"
+              : null,
+      }))
+      .filter(
+        (u) =>
+          (!q ||
+            `${u.full_name} ${u.specialty_name ?? ""}`
+              .toLowerCase()
+              .includes(q)) &&
+          (!specialty || String(u.specialty_id) === specialty) &&
+          (!level || u.seniority === level),
+      );
+    const limit = Number(url.searchParams.get("limit") ?? 20),
+      offset = Number(url.searchParams.get("offset") ?? 0);
+    return {
+      items: items.slice(offset, offset + limit),
+      total: items.length,
+      limit,
+      offset,
+    };
+  } else if (p === "/users") result = samplePeople;
   else if (p === "/specialties")
     result = [
       { id: 1, name: "Frontend development", is_active: true },
@@ -6743,7 +8772,12 @@ export async function previewRequest(
       user.role === "admin_manager"
         ? requirements
         : requirements.filter((r) => r.user_id === user.id);
-  else if (p === "/daily-reports/submitted") result = summaries;
+  else if (p === "/daily-reports/submitted")
+    result = summaries.filter(
+      (s) =>
+        !url.searchParams.get("employee_id") ||
+        String(s.employee_id) === url.searchParams.get("employee_id"),
+    );
   else if (/^\/daily-reports\/submitted\//.test(p))
     return {
       ...summaries.find((s) => s.revision_id === Number(p.split("/").pop())),
@@ -6810,6 +8844,8 @@ export async function previewRequest(
       main_task_count: 2,
       completed_main_task_count: 1,
       progress_percent: 65,
+      status_counts: {done:1,in_progress:1,blocked:0,todo:0},
+      blocked_task_ids: [],
       latest_scope_event: null,
     };
   else if (p.endsWith("/comments"))
@@ -6831,9 +8867,168 @@ export async function previewRequest(
 
 ```
 
+## src/services/progress.ts
+
+```ts
+import { useQuery } from "@tanstack/react-query";
+import { pooled, request } from "./api";
+import { useApp } from "../lib/context";
+export function useProgress(projectIds: number[]) {
+  const a = useApp();
+  return useQuery({
+    queryKey: ["project-progress", a.data.user.id, projectIds.join(",")],
+    queryFn: ({ signal }) =>
+      pooled(projectIds, (id) =>
+        request(`/projects/${id}/progress`, "GET", undefined, signal),
+      ),
+    refetchInterval: 30000,
+  });
+}
+export function aggregateProgress(rows: Record<string, any>[]) {
+  const total = rows.reduce((n, p) => n + p.main_task_count, 0);
+  const done = rows.reduce((n, p) => n + p.completed_main_task_count, 0);
+  return {
+    total,
+    done,
+    completion: total ? Math.round((done / total) * 100) : 0,
+    average:
+      total &&
+      !rows.some((p) => p.main_task_count && p.progress_percent == null)
+        ? rows.reduce(
+            (n, p) => n + (p.progress_percent ?? 0) * p.main_task_count,
+            0,
+          ) / total
+        : null,
+    counts: Object.fromEntries(
+      ["done", "in_progress", "blocked", "todo"].map((key) => [
+        key,
+        rows.reduce((n, p) => n + (p.status_counts?.[key] ?? 0), 0),
+      ]),
+    ),
+    blockedIds: rows.flatMap((p) => p.blocked_task_ids ?? []) as number[],
+  };
+}
+
+```
+
+## src/services/reportEligibility.ts
+
+```ts
+import { all, pooled } from "./api";
+import type { Row, Workspace, Choice } from "./types";
+import { dateLabel } from "../lib/utils";
+// Matches the backend checkpoint: now for today; end of office day for the past.
+export function reportingCheckpoint(day: string, now = new Date()): number {
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Karachi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day > today)
+    throw new Error("Select today or a past reporting date.");
+  return day === today
+    ? now.getTime()
+    : Date.parse(`${day}T23:59:59.999+05:00`);
+}
+export function ownerAt(history: Row[], checkpoint: number) {
+  return history
+    .filter((h) => Date.parse(h.changed_at) <= checkpoint)
+    .sort((a, b) => b.sequence_number - a.sequence_number)[0];
+}
+export async function reportTaskChoices(
+  w: Workspace,
+  day: string,
+  signal?: AbortSignal,
+): Promise<Choice[]> {
+  const checkpoint = reportingCheckpoint(day);
+  // Existing APIs expose assignment history to authenticated users. Coverage changes
+  // create assignment events, so future planned coverage does not grant ownership.
+  const projects = w.projects.filter((p) => p.status !== "archived");
+  const groups = await pooled(projects, async (p) => {
+    const membership = await all(
+      `/projects/${p.id}/members?include_history=true`,
+      signal,
+    );
+    if (
+      !membership.some(
+        (m) =>
+          m.user_id === w.user.id &&
+          Date.parse(m.joined_at) <= checkpoint &&
+          (!m.left_at || Date.parse(m.left_at) > checkpoint),
+      )
+    )
+      return [];
+    const mains = await all(`/projects/${p.id}/tasks`, signal);
+    const children = (
+      await pooled(mains, (t) => all(`/tasks/${t.id}/subtasks`, signal))
+    ).flat();
+    return (
+      await pooled([...mains, ...children], async (t) => {
+        const history = await all(`/tasks/${t.id}/assignments`, signal);
+        const assignment = ownerAt(history, checkpoint);
+        return assignment?.new_assignee === w.user.id
+          ? {
+              value: String(t.id),
+              label: t.title,
+              detail: `${p.name} · Assigned to you on ${dateLabel(day)} · since ${dateLabel(assignment.changed_at)}`,
+            }
+          : null;
+      })
+    ).filter(Boolean) as Choice[];
+  });
+  return groups.flat();
+}
+
+```
+
+## src/services/reportState.ts
+
+```ts
+import type { Row, User } from "./types";
+export const reportStateActions = {
+  missing: "Write report",
+  draft: "Continue draft",
+  submitted: "View submitted report",
+  changes_requested: "Revise report",
+} as const;
+export function reportState(
+  report: Row | null | undefined,
+  reviews: Row[] = [],
+  user?: User,
+): keyof typeof reportStateActions {
+  if (!report?.revision) return "missing";
+  if (!report.revision.submitted_at) return "draft";
+  if (
+    user?.role === "employee" &&
+    user.seniority === "junior" &&
+    reviews.some((r) => r.decision === "changes_requested")
+  )
+    return "changes_requested";
+  return "submitted";
+}
+export function reportTabs(user: User) {
+  if (user.role === "admin_manager")
+    return [
+      { id: "setup", name: "Reporting setup" },
+      { id: "status", name: "Team reporting status" },
+      { id: "team", name: "Submitted reports" },
+      { id: "review", name: "Reviewer assignments" },
+    ];
+  return [
+    { id: "mine", name: "My report" },
+    { id: "team", name: "My report history" },
+    ...(user.seniority === "senior"
+      ? [{ id: "review", name: "Reviews assigned to me" }]
+      : []),
+  ];
+}
+
+```
+
 ## src/services/sample-meetings.ts
 
-```typescript
+```ts
 // Explicitly labeled design-preview data. No live meeting service exists.
 export const previewMeetings = [
   {
@@ -6856,16 +9051,16 @@ export const previewMeetings = [
 
 ## src/services/types.ts
 
-```typescript
+```ts
 export type Row = Record<string, any>;
 export interface User extends Row {
   id: number;
   full_name: string;
-  email: string;
+  email?: string;
   role: "admin_manager" | "employee";
   seniority: "senior" | "junior" | null;
   specialty_id: number | null;
-  is_active: boolean;
+  is_active?: boolean;
 }
 export interface Project extends Row {
   id: number;
@@ -8053,7 +10248,7 @@ kbd {
   opacity: 0.4;
   cursor: not-allowed;
 }
-[cmdk-item] > span {
+[cmdk-item] > span:not(.avatar) {
   flex: 1;
   min-width: 0;
 }
@@ -9645,645 +11840,276 @@ progress::-moz-progress-bar {
   }
 }
 
-```
-
-## tests/api.test.ts
-
-```typescript
-import { describe, it, expect, vi, afterEach } from "vitest";
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
-  vi.resetModules();
-});
-async function live() {
-  vi.resetModules();
-  vi.stubEnv("VITE_PREVIEW_MODE", "false");
-  return import("../src/services/api");
+/* Keep contextual tabs and directory cards usable at narrow widths. */
+.dialog .tabs {
+  flex-wrap: wrap;
+  gap: 4px;
 }
-describe("Live transport contract (mock HTTP; no backend writes)", () => {
-  it("keeps session cookies and the existing write header", async () => {
-    const fetch = vi
-      .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ id: 4 }), { status: 201 }),
-      );
-    vi.stubGlobal("fetch", fetch);
-    const { request } = await live();
-    await request("/projects", "POST", { name: "Website" });
-    expect(fetch).toHaveBeenCalledWith(
-      "/api/projects",
-      expect.objectContaining({
-        method: "POST",
-        credentials: "include",
-        headers: expect.objectContaining({ "X-Requested-With": "office-pms" }),
-        body: '{"name":"Website"}',
-      }),
-    );
-  });
-  it("fetches every list page instead of hiding records after 100", async () => {
-    const fetch = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify(Array.from({ length: 100 }, (_, id) => ({ id }))),
-        ),
-      )
-      .mockResolvedValueOnce(new Response(JSON.stringify([{ id: 100 }])));
-    vi.stubGlobal("fetch", fetch);
-    const { all } = await live();
-    expect(await all("/users")).toHaveLength(101);
-    expect(fetch.mock.calls[1][0]).toBe("/api/users?limit=100&offset=100");
-  });
-  it("preserves field validation messages and retry delay", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            detail: [{ loc: ["body", "title"], msg: "Title is required" }],
-          }),
-          { status: 422, headers: { "Retry-After": "60" } },
-        ),
-      ),
-    );
-    const { request } = await live();
-    await expect(request("/projects", "POST", {})).rejects.toMatchObject({
-      status: 422,
-      fields: { title: "Title is required" },
-      message: "Title is required Try again in 60 seconds.",
-    });
-  });
-  it("does not retry an ambiguous write failure", async () => {
-    const fetch = vi.fn().mockRejectedValue(new TypeError("offline"));
-    vi.stubGlobal("fetch", fetch);
-    const { request } = await live();
-    await expect(request("/projects", "POST", {})).rejects.toThrow(
-      "may have saved",
-    );
-    expect(fetch).toHaveBeenCalledTimes(1);
-  });
-  it("signals expired sessions without inventing an authentication flow", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(
-          new Response('{"detail":"Please log in again"}', { status: 401 }),
-        ),
-    );
-    const handler = vi.fn();
-    window.addEventListener("pms-session-expired", handler);
-    const { request } = await live();
-    await expect(request("/projects")).rejects.toMatchObject({ status: 401 });
-    expect(handler).toHaveBeenCalledTimes(1);
-    window.removeEventListener("pms-session-expired", handler);
-  });
-});
-
-```
-
-## tests/app.test.tsx
-
-```tsx
-import { describe, it, expect, vi } from "vitest";
-import {
-  render,
-  screen,
-  within,
-  waitFor,
-  fireEvent,
-} from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import App from "../src/App";
-import { ToastProvider } from "../src/components/ui";
-function mount(path = "/") {
-  window.history.replaceState({}, "", path);
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <ToastProvider>
-        <App />
-      </ToastProvider>
-    </QueryClientProvider>,
-  );
-  return client;
+.comment time {
+  font-size: 12px;
+  color: var(--muted);
 }
-describe("Actual app screens with sample API data", () => {
-  for (const [path, title] of [
-    ["/", "Your work, in focus."],
-    ["/tasks", "Tasks"],
-    ["/projects", "Projects"],
-    ["/team", "People & specialties"],
-    ["/calendar", "Calendar & leave"],
-    ["/reports", "Reports"],
-    ["/inbox", "Inbox"],
-    ["/settings", "Settings"],
-  ]) {
-    it(`renders ${path} without a runtime error`, async () => {
-      mount(path);
-      await screen.findByRole(
-        "heading",
-        { name: title, exact: true },
-        { timeout: 10000 },
-      );
-      expect(screen.getByText(/DESIGN PREVIEW/)).toBeInTheDocument();
-    });
+.comment textarea {
+  width: 100%;
+}
+
+/* Shared, accessible detail navigation */
+.dialog.drawer {
+  width: min(720px, 100vw);
+  max-width: 100vw;
+}
+.dialog-header {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  z-index: 2;
+}
+.tab-scroll {
+  overflow-x: auto;
+  margin: 20px 0;
+  scrollbar-width: thin;
+}
+.orbit-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 24px;
+  border-bottom: 1px solid var(--border);
+  width: max-content;
+  min-width: 100%;
+}
+.orbit-tabs button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 10px 3px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.orbit-tabs button[aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+  font-weight: 700;
+}
+.orbit-tabs button:hover {
+  color: var(--text);
+  background: var(--panel-2);
+}
+button:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid #b99aff;
+  outline-offset: 3px;
+}
+.tab-count {
+  border-radius: 20px;
+  padding: 3px 8px;
+  font-size: 12px;
+  background: #34313e;
+  color: #ded7ed;
+  display: inline-block;
+}
+.tab-count.urgent,
+.blocking-signal {
+  background: #49371b;
+  color: #ffdc91;
+}
+.orbit-breadcrumb ol {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+}
+.orbit-breadcrumb li {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.orbit-breadcrumb a,
+.orbit-breadcrumb [aria-current] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 200px;
+}
+.tab-panel {
+  min-width: 0;
+}
+.timeline-filters,
+.notification-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 20px 0;
+  align-items: center;
+}
+.timeline-filters [aria-pressed="true"] {
+  border-color: #b99aff;
+  background: #37304b;
+  color: #eee8ff;
+}
+.history-timeline,
+.notification-list {
+  list-style: none;
+  padding: 0;
+}
+.history-timeline article {
+  display: flex;
+  gap: 16px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--border);
+}
+.history-timeline article > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.history-timeline p {
+  margin: 0 0 8px;
+}
+.history-timeline time {
+  font-size: 12px;
+  color: var(--muted);
+  margin-right: 12px;
+}
+.history-timeline blockquote {
+  margin: 12px 0;
+  padding: 8px 14px;
+  border-left: 2px solid #b99aff;
+}
+.progress-headline {
+  display: block;
+  font-size: 20px;
+  margin: 16px 0;
+}
+.progress-segments {
+  height: 14px;
+  display: flex;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--border);
+}
+.segment-done {
+  background: #b99aff;
+}
+.segment-in_progress {
+  background: #77a4ff;
+}
+.segment-blocked {
+  background: #edb86c;
+}
+.segment-todo {
+  background: #68677d;
+}
+.progress-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 16px;
+  font-size: 13px;
+}
+.progress-legend span {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+.progress-legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.progress-card {
+  margin: 16px 0;
+}
+.highlight-blocker {
+  outline: 2px solid #edb86c;
+  outline-offset: 3px;
+}
+details > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+.notification.unread {
+  border-left: 3px solid #b99aff;
+}
+.notification-controls select {
+  padding: 10px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+@media (max-width: 700px) {
+  .dialog.drawer {
+    width: 100vw;
   }
-  it("opens project details by its named record", async () => {
-    mount("/projects/1");
-    await screen.findByRole("heading", {
-      name: "Website experience",
-      exact: true,
-    });
-    expect(
-      screen.getByRole("heading", { name: "Project team" }),
-    ).toBeInTheDocument();
-  });
-  it("uses searchable named selections and resets incompatible assignee", async () => {
-    mount("/tasks");
-    const u = userEvent.setup();
-    await u.click(
-      await screen.findByRole("button", { name: "Add task", exact: true }),
-    );
-    const d = await screen.findByRole("dialog");
-    expect(
-      within(d).getByRole("button", { name: "Preview action" }),
-    ).toBeDisabled();
-    const picker = await within(d).findByRole("combobox", {
-      name: "Project *",
-    });
-    await waitFor(() => expect(picker).toBeEnabled());
-    await u.click(picker);
-    await u.type(
-      screen.getByRole("combobox", { name: "Search Project *" }),
-      "Website",
-    );
-    await u.click(
-      await screen.findByRole("option", { name: /Website experience/ }),
-    );
-    await waitFor(() =>
-      expect(
-        within(d).getByRole("combobox", { name: "Project *" }),
-      ).toHaveTextContent("Website experience"),
-    );
-    expect(within(d).queryByLabelText("Project id")).toBeNull();
-  });
-  it("disables prepare when existence check finds no missing requirements", async () => {
-    mount("/reports");
-    expect(
-      await screen.findByRole("heading", { name: "Everyone is set for today" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Prepare .*requirements/ }),
-    ).not.toBeInTheDocument();
-  });
-  it("switches and remembers theme", async () => {
-    mount();
-    const u = userEvent.setup();
-    const buttons = await screen.findAllByRole("button", {
-      name: "Switch to light theme",
-    });
-    await u.click(buttons[0]);
-    expect(document.documentElement.dataset.theme).toBe("light");
-    expect(localStorage.getItem("orbit-theme")).toBe('"light"');
-  });
-  it("opens command palette from Ctrl K and navigates by name", async () => {
-    mount();
-    await screen.findByRole("heading", {
-      name: "Your work, in focus.",
-      exact: true,
-    });
-    const u = userEvent.setup();
-    await u.keyboard("{Control>}k{/Control}");
-    const input = await screen.findByRole("combobox", {
-      name: "Global search",
-    });
-    await u.type(input, "Employee portal");
-    await u.click(screen.getByRole("option", { name: /^Employee portal/ }));
-    expect(
-      await screen.findByRole("heading", {
-        name: "Employee portal",
-        exact: true,
-      }),
-    ).toBeInTheDocument();
-  });
-  it("warns before discarding an edited project", async () => {
-    mount("/projects");
-    const u = userEvent.setup();
-    await u.click(
-      await screen.findByRole("button", { name: "New project", exact: true }),
-    );
-    const dialog = await screen.findByRole("dialog");
-    await u.type(
-      within(dialog).getByRole("textbox", { name: "Name *" }),
-      "Test project",
-    );
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    await u.keyboard("{Escape}");
-    expect(confirm).toHaveBeenCalled();
-    expect(dialog).toBeInTheDocument();
-    confirm.mockReturnValue(true);
-    await u.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-    );
-  });
-  it("shows junior report workflow without manager actions", async () => {
-    localStorage.setItem("orbit-preview-role", '"junior"');
-    mount("/reports");
-    expect(
-      await screen.findByRole("heading", { name: /Your report/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("tab", { name: "Today’s setup" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Submit report" }),
-    ).toBeDisabled();
-  });
-  it("keeps unsafe preview writes from reaching the backend", async () => {
-    const fetch = vi.spyOn(globalThis, "fetch");
-    mount("/projects");
-    const u = userEvent.setup();
-    await u.click(
-      await screen.findByRole("button", { name: "New project", exact: true }),
-    );
-    const d = await screen.findByRole("dialog");
-    await u.type(
-      within(d).getByRole("textbox", { name: "Name *" }),
-      "Preview project",
-    );
-    const dates = d.querySelectorAll("input[type=date]");
-    fireEvent.change(dates[1], { target: { value: "2027-12-31" } });
-    await u.click(within(d).getByRole("button", { name: "Preview action" }));
-    expect(
-      await screen.findByText(/Preview only: this action is not saved/),
-    ).toBeInTheDocument();
-    expect(fetch).not.toHaveBeenCalled();
-  });
-});
-
-```
-
-## tests/browser/workspace.spec.ts
-
-```typescript
-import { test, expect } from "@playwright/test";
-test("screens render without overflow and theme persists", async ({ page }) => {
-  const errors: string[] = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  for (const [path, title] of [
-    ["/", "Your work, in focus."],
-    ["/tasks", "Tasks"],
-    ["/projects", "Projects"],
-    ["/team", "People & specialties"],
-    ["/reports", "Reports"],
-    ["/calendar", "Calendar & leave"],
-    ["/inbox", "Inbox"],
-    ["/settings", "Settings"],
-  ]) {
-    await page.goto(path);
-    await expect(
-      page.getByRole("heading", { name: title, exact: true }),
-    ).toBeVisible();
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= window.innerWidth,
-      ),
-    ).toBe(true);
+  .orbit-breadcrumb a {
+    max-width: 110px;
   }
-  await page
-    .getByRole("button", { name: "Switch to light", exact: true })
-    .click();
-  await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  expect(errors).toEqual([]);
-});
-test("task creation uses names and keyboard search", async ({ page }) => {
-  await page.goto("/tasks");
-  await page.getByRole("button", { name: "Add task", exact: true }).click();
-  const d = page.getByRole("dialog");
-  await expect(
-    d.getByRole("button", { name: "Preview action" }),
-  ).toBeDisabled();
-  await d.getByRole("combobox", { name: "Project *" }).click();
-  await page
-    .getByRole("combobox", { name: "Search Project *" })
-    .fill("Website");
-  await page.getByRole("option", { name: /Website experience/ }).click();
-  await expect(d.getByRole("combobox", { name: "Project *" })).toContainText(
-    "Website experience",
-  );
-  await page.screenshot({
-    path: `test-results/task-picker-${test.info().project.name}.png`,
-    fullPage: true,
-  });
-});
-test("reports check existence before offering generation", async ({ page }) => {
-  await page.goto("/reports");
-  await expect(
-    page.getByRole("heading", { name: "Everyone is set for today" }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: /Prepare .*requirements/ }),
-  ).toHaveCount(0);
-});
-
-```
-
-## tests/contracts.test.ts
-
-```typescript
-import { describe, it, expect } from "vitest";
-import spec from "../src/services/preview-contract.json";
-import routes from "../src/services/routes.json";
-import { catalog, serialize, canUse } from "../src/services/catalog";
-import { choicesFor } from "../src/services/choices";
-import type { Spec, User, Workspace } from "../src/services/types";
-const api = spec as Spec;
-describe("Backend contracts and form serialization", () => {
-  it("maps every feature action to an actual uploaded OpenAPI method/path", () => {
-    expect(catalog(api)).toHaveLength(89);
-    expect(new Set(routes.map((r) => r.key)).size).toBe(routes.length);
-  });
-  it("never sends display properties as API fields", () => {
-    const schema = api.components.schemas.MainTaskCreate;
-    const body = serialize(
-      schema,
-      {
-        title: "A valid task",
-        description: null,
-        priority: "medium",
-        due_at: "2026-12-02T10:30",
-        assignee_id: "2",
-        assigneeName: "Ahmad",
-        projectName: "Website",
-      },
-      api,
-      true,
-      "Task",
-    );
-    expect(body.assignee_id).toBe(2);
-    expect(body).not.toHaveProperty("assigneeName");
-    expect(body.due_at).toMatch(/Z$/);
-  });
-  it("requires all replacement fields while permitting blocker null", () => {
-    expect(() =>
-      serialize(
-        api.components.schemas.ReportEntryContentUpdate,
-        { completed_work: "Done", remaining_work: "Next" },
-        api,
-        true,
-        "Update",
-      ),
-    ).toThrow();
-    expect(
-      serialize(
-        api.components.schemas.ReportEntryContentUpdate,
-        { completed_work: "Done", remaining_work: "Next", blocker_note: null },
-        api,
-        true,
-        "Update",
-      ).blocker_note,
-    ).toBeNull();
-  });
-  it("rejects a simultaneous task and project target", () => {
-    expect(() =>
-      serialize(
-        api.components.schemas.ReportEntryInput,
-        {
-          task_id: 1,
-          project_id: 2,
-          completed_work: "Done",
-          remaining_work: "Next",
-        },
-        api,
-        true,
-        "Entry",
-      ),
-    ).toThrow(/Choose a task or a project/);
-  });
-  it("rejects invalid dates, empty text and enum values", () => {
-    expect(() =>
-      serialize(
-        { type: "string", format: "date" },
-        "2026-02-31",
-        api,
-        true,
-        "Date",
-      ),
-    ).toThrow();
-    expect(() =>
-      serialize({ type: "string", minLength: 2 }, "   ", api, true, "Title"),
-    ).toThrow();
-    expect(() =>
-      serialize(
-        { type: "string", enum: ["low", "high"] },
-        "invented",
-        api,
-        true,
-        "Priority",
-      ),
-    ).toThrow();
-  });
-  it("keeps manager mutations unavailable to employee menus", () => {
-    const employee = { role: "employee", seniority: "junior" } as User;
-    expect(
-      catalog(api)
-        .filter((o) => canUse(o, employee))
-        .some((o) => o.name === "create_project"),
-    ).toBe(false);
-  });
-  it("does not fall back to manual IDs when a role lacks directory access", async () => {
-    const op = catalog(api).find((o) => o.name === "create_subtask")!;
-    const w = {
-      user: { id: 2, role: "employee" },
-      people: [],
-      projects: [],
-      tasks: [],
-      memberships: [],
-      specialties: [],
-      directoryAvailable: false,
-    } as unknown as Workspace;
-    expect(await choicesFor("assignee_id", {}, w, op)).toEqual([]);
-  });
-});
-
-```
-
-## tests/setup.ts
-
-```typescript
-import "@testing-library/jest-dom/vitest";
-import { afterEach, vi } from "vitest";
-import { cleanup } from "@testing-library/react";
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-  localStorage.clear();
-  window.history.replaceState({}, "", "/");
-});
-class Observer {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  .notification-controls {
+    align-items: flex-start;
+  }
 }
-vi.stubGlobal("ResizeObserver", Observer);
-HTMLElement.prototype.scrollIntoView = vi.fn();
-HTMLElement.prototype.hasPointerCapture = () => false;
-HTMLElement.prototype.setPointerCapture = () => {};
-HTMLElement.prototype.releasePointerCapture = () => {};
-window.matchMedia = vi.fn().mockImplementation((query) => ({
-  matches: false,
-  media: query,
-  onchange: null,
-  addListener() {},
-  removeListener() {},
-  addEventListener() {},
-  removeEventListener() {},
-  dispatchEvent() {
-    return false;
-  },
-}));
+.active-project {
+  background: var(--hover);
+  border-radius: 8px;
+}
+.tab-scroll {
+  mask-image: linear-gradient(to right, #000 95%, transparent);
+}
+@media (max-width: 700px) {
+  .dialog.drawer {
+    border-radius: 0;
+  }
+  .orbit-breadcrumb ol {
+    gap: 5px;
+  }
+}
+.crumb-collapse {
+  display: none !important;
+}
+@media (max-width: 700px) {
+  .orbit-breadcrumb .crumb-middle {
+    display: none;
+  }
+  .orbit-breadcrumb li:first-child {
+    order: 0;
+  }
+  .orbit-breadcrumb .crumb-collapse {
+    display: block !important;
+    order: 1;
+  }
+  .orbit-breadcrumb li {
+    order: 2;
+  }
+  .crumb-collapse details[open] {
+    background: var(--panel-2);
+    padding: 8px;
+    border-radius: 8px;
+  }
+}
 
-```
-
-## vite.config.ts
-
-```typescript
-import { defineConfig } from "vite";
-import react from "@vitejs/plugin-react";
-export default defineConfig({
-  plugins: [react()],
-  server: {
-    host: "localhost",
-    port: 5173,
-    strictPort: true,
-    proxy: {
-      "/api": {
-        target: "http://127.0.0.1:8000",
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api/, ""),
-      },
-    },
-  },
-  build: {
-    rollupOptions: {
-      output: {
-        manualChunks: {
-          charts: ["recharts"],
-          forms: ["react-hook-form", "zod"],
-          tables: ["@tanstack/react-table"],
-        },
-      },
-    },
-  },
-});
-
-```
-
-## vitest.config.ts
-
-```typescript
-import { defineConfig } from "vitest/config";
-import react from "@vitejs/plugin-react";
-export default defineConfig({
-  plugins: [react()],
-  test: {
-    environment: "jsdom",
-    pool: "threads",
-    maxWorkers: 1,
-    fileParallelism: false,
-    include: ["tests/**/*.test.{ts,tsx}"],
-    setupFiles: ["tests/setup.ts"],
-    testTimeout: 15000,
-    env: { VITE_PREVIEW_MODE: "true" },
-  },
-});
-
-```
-
-## package.json
-
-```
-{
-  "name": "office-pms-frontend",
-  "version": "1.0.0",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "dev": "vite --host localhost",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview",
-    "test": "vitest run",
-    "test:browser": "playwright test",
-    "format": "prettier --write src tests *.ts *.json *.html"
-  },
-  "dependencies": {
-    "@fontsource/inter": "^5.2.5",
-    "@radix-ui/react-dialog": "^1.1.15",
-    "@radix-ui/react-popover": "^1.1.15",
-    "@tanstack/react-query": "^5.90.0",
-    "@tanstack/react-table": "^8.21.3",
-    "cmdk": "^1.1.1",
-    "lucide-react": "^0.468.0",
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0",
-    "react-hook-form": "^7.62.0",
-    "react-router-dom": "^7.9.0",
-    "recharts": "^3.3.0",
-    "zod": "^4.1.0"
-  },
-  "devDependencies": {
-    "@playwright/test": "^1.56.0",
-    "@testing-library/jest-dom": "^8.0.0",
-    "@testing-library/react": "^16.3.3",
-    "@testing-library/user-event": "^14.6.13",
-    "@types/node": "^22.19.0",
-    "@types/react": "^19.2.0",
-    "@types/react-dom": "^19.2.0",
-    "@vitejs/plugin-react": "^5.1.0",
-    "jsdom": "^31.0.1",
-    "prettier": "^3.10.1",
-    "typescript": "^5.9.3",
-    "vite": "^7.2.0",
-    "vitest": "^5.1.1"
+@media (max-width: 700px) {
+  .orbit-breadcrumb li,
+  .orbit-breadcrumb li:first-child,
+  .orbit-breadcrumb .crumb-collapse {
+    order: initial;
+  }
+  .orbit-breadcrumb ol {
+    flex-wrap: nowrap;
+  }
+  .orbit-breadcrumb .crumb-collapse {
+    flex-shrink: 0;
   }
 }
 
 ```
 
-## tsconfig.json
-
-```
-{
-  "compilerOptions": {
-    "target": "ES2022",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "jsx": "react-jsx",
-    "strict": true,
-    "noEmit": true,
-    "skipLibCheck": true,
-    "esModuleInterop": true,
-    "allowSyntheticDefaultImports": true,
-    "types": ["vite/client"]
-  },
-  "include": ["src"]
-}
-
-```
-
-## .env.example
-
-```
-# false = connect to the existing FastAPI backend through /api.
-# true = isolated, clearly labeled sample-data preview; no real API writes.
-VITE_PREVIEW_MODE=false
-
-```

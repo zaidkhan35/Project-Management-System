@@ -2,11 +2,11 @@ export type Row = Record<string, any>;
 export interface User extends Row {
   id: number;
   full_name: string;
-  email: string;
+  email?: string;
   role: "admin_manager" | "employee";
   seniority: "senior" | "junior" | null;
   specialty_id: number | null;
-  is_active: boolean;
+  is_active?: boolean;
 }
 export interface Project extends Row {
   id: number;

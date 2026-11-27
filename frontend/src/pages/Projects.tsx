@@ -1,5 +1,17 @@
+import { TabBar } from "../components/TabBar";
+import { ProgressCard } from "../components/ProgressCard";
+import { HistoryTimeline } from "../components/HistoryTimeline";
+import { TaskDetails } from "../components/TaskDetails";
+import { Breadcrumb } from "../components/Breadcrumb";
+import { CommentSection } from "../components/CommentSection";
+import { BlockerSection } from "../components/BlockerSection";
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowUpRight,
@@ -33,7 +45,26 @@ export default function Projects() {
   const a = useApp(),
     nav = useNavigate(),
     toast = useToast();
-  const { projectId } = useParams();
+  const { projectId, "*": childPath } = useParams();
+  const [params, setParams] = useSearchParams();
+  const section = ["tasks", "discussion", "blockers", "history"].includes(
+    params.get("section") ?? "",
+  )
+    ? params.get("section")!
+    : "tasks";
+  const taskId = childPath?.startsWith("tasks/")
+    ? Number(childPath.split("/")[1])
+    : null;
+  const task = a.data.tasks.find(
+    (t) => t.id === taskId && t.project_id === Number(projectId),
+  );
+  const [blockedIds, setBlockedIds] = useState<number[] | null>(null);
+  const setSection = (value: string) => {
+    const next = new URLSearchParams(params);
+    next.set("section", value);
+    setParams(next);
+  };
+
   const [view, setView] = useState("cards"),
     [search, setSearch] = useState(""),
     [status, setStatus] = useState(""),
@@ -52,21 +83,6 @@ export default function Projects() {
     a.data.memberships
       .filter((m) => m.project_id === p.id && !m.left_at)
       .map((m) => a.person(m.user_id));
-  const progress = (p: Project) => {
-    const tasks = a.data.tasks.filter(
-      (t) => t.project_id === p.id && !t.parent_task_id,
-    );
-    return tasks.length
-      ? Math.round(
-          tasks.reduce((n, t) => n + t.progress_percent, 0) / tasks.length,
-        )
-      : 0;
-  };
-  const comments = useQuery({
-    queryKey: ["project-comments", project?.id],
-    queryFn: ({ signal }) => all(`/projects/${project!.id}/comments`, signal),
-    enabled: !!project,
-  });
   async function addMembers() {
     if (!project) return;
     setBusy(true);
@@ -110,8 +126,15 @@ export default function Projects() {
       <>
         <div className="page-heading">
           <div>
+            <Breadcrumb
+              items={[
+                { label: "Home", to: "/" },
+                { label: "Projects", to: "/projects" },
+                { label: project.name },
+              ]}
+            />
             <Link className="text-button" to="/projects">
-              Projects /
+              ← Back to projects
             </Link>
             <h1>{project.name}</h1>
             <p>
@@ -122,6 +145,11 @@ export default function Projects() {
           <div className="heading-actions">
             <WorkflowMenu
               area="Projects"
+              names={[
+                "change_project_status",
+                "add_project_member",
+                "remove_project_member",
+              ]}
               context={{ project_id: project.id }}
             />
             {manager && (
@@ -164,153 +192,187 @@ export default function Projects() {
             <small>Team</small>
             <AvatarStack names={people(project)} />
           </div>
-          <div>
-            <small>Task progress</small>
-            <strong>{progress(project)}%</strong>
-            <progress max={100} value={progress(project)} />
-          </div>
         </div>
-        <div className="detail-columns">
-          <section className="card">
-            <div className="section-heading">
-              <h2>Project tasks</h2>
-              {manager && (
-                <button
-                  className="button primary small"
-                  onClick={() =>
-                    a.open("create_main_task", { project_id: project.id })
-                  }
-                >
-                  <Plus size={15} />
-                  Add task
-                </button>
-              )}
-            </div>
-            {a.data.tasks
-              .filter((t) => t.project_id === project.id)
-              .map((t) => (
-                <Link
-                  className="project-task"
-                  key={t.id}
-                  to={`/tasks?task=${t.id}`}
-                >
-                  <span>
-                    <strong>{t.title}</strong>
-                    <small>
-                      {a.person(t.assignee_id)} ·{" "}
-                      {t.parent_task_id ? "Subtask" : "Main task"}
-                    </small>
-                  </span>
-                  <PriorityBadge value={t.priority} />
-                  <StatusPill value={t.status} />
-                  <ArrowUpRight size={16} />
-                </Link>
-              ))}
-            {!a.data.tasks.some((t) => t.project_id === project.id) && (
-              <EmptyState
-                title="A fresh start"
-                description="Add a main task to get this project moving."
+        <section className="card">
+          <ProgressCard
+            projectIds={[project.id]}
+            scope={project.name}
+            onBlocked={(ids) => {
+              setBlockedIds(ids);
+              setSection("tasks");
+            }}
+          />
+        </section>
+        <TabBar
+          label="Project sections"
+          value={section}
+          onChange={setSection}
+          tabs={[
+            { id: "tasks", label: "Tasks" },
+            { id: "discussion", label: "Discussion" },
+            { id: "blockers", label: "Blockers" },
+            { id: "history", label: "Progress & scope history" },
+          ]}
+        >
+          {section === "discussion" && (
+            <section className="card">
+              <CommentSection
+                kind="projects"
+                id={project.id}
+                readOnly={project.status === "archived"}
               />
-            )}
-            <div className="section-heading section-space">
-              <h2>Conversation</h2>
-              <button
-                className="button secondary small"
-                onClick={() =>
-                  a.open("create_project_comment", { project_id: project.id })
-                }
-              >
-                Add comment
-              </button>
-            </div>
-            {comments.isPending ? (
-              <Skeleton count={2} />
-            ) : comments.error ? (
-              <ErrorState
-                error={comments.error}
-                retry={() => comments.refetch()}
+            </section>
+          )}
+          {section === "blockers" && (
+            <section className="card">
+              <BlockerSection
+                kind="projects"
+                id={project.id}
+                readOnly={project.status === "archived"}
               />
-            ) : comments.data?.length ? (
-              comments.data.map((c) => (
-                <article className="comment" key={c.id}>
-                  <strong>{a.person(c.author_id)}</strong>
-                  <small>{dateLabel(c.created_at)}</small>
-                  <p>{c.body}</p>
-                  {c.author_id === a.data.user.id && (
+            </section>
+          )}
+          {section === "history" && (
+            <section className="card">
+              <ProgressCard
+                projectIds={[project.id]}
+                scope={`Current scope · ${project.name}`}
+              />
+              <HistoryTimeline projectId={project.id} />
+            </section>
+          )}
+          {section === "tasks" && (
+            <div className="detail-columns">
+              <section className="card">
+                <div className="section-heading">
+                  <h2>Project tasks</h2>
+                  {manager && (
                     <button
-                      className="text-button"
+                      className="button primary small"
                       onClick={() =>
-                        a.open(
-                          "edit_comment",
-                          { comment_id: c.id },
-                          { body: c.body },
-                        )
+                        a.open("create_main_task", { project_id: project.id })
                       }
                     >
-                      Edit comment
+                      <Plus size={15} />
+                      Add task
                     </button>
                   )}
-                </article>
-              ))
-            ) : (
-              <p className="muted">
-                Start a conversation with the project team.
-              </p>
-            )}
-          </section>
-          <aside className="card">
-            <div className="section-heading">
-              <h2>Project team</h2>
-              {manager && (
-                <button
-                  className="icon-button"
-                  aria-label="Add project members"
-                  onClick={() => setMembersOpen(true)}
-                >
-                  <Plus size={18} />
-                </button>
-              )}
-            </div>
-            {people(project).map((name, i) => (
-              <div className="team-row" key={i}>
-                <Users size={16} />
-                <span>{name}</span>
-                {manager && (
+                </div>
+                {blockedIds && (
                   <button
-                    className="text-button danger"
-                    onClick={() =>
-                      a.open("remove_project_member", {
-                        project_id: project.id,
-                        user_id: a.data.memberships.filter(
-                          (m) => m.project_id === project.id && !m.left_at,
-                        )[i].user_id,
-                      })
-                    }
+                    className="button secondary"
+                    onClick={() => setBlockedIds(null)}
                   >
-                    Remove
+                    Showing blocked tasks · Show all
                   </button>
                 )}
-              </div>
-            ))}
-            <hr />
-            <button
-              className="button secondary full"
-              onClick={() =>
-                a.open("get_project_progress", { project_id: project.id })
-              }
-            >
-              Progress & scope history
-            </button>
-            <button
-              className="button secondary full"
-              onClick={() =>
-                a.open("list_project_blockers", { project_id: project.id })
-              }
-            >
-              View project blockers
-            </button>
-          </aside>
-        </div>
+                {a.data.tasks
+                  .filter(
+                    (t) =>
+                      t.project_id === project.id &&
+                      (!blockedIds || blockedIds.includes(t.id)),
+                  )
+                  .map((t) => (
+                    <Link
+                      className="project-task"
+                      key={t.id}
+                      to={`/projects/${project.id}/tasks/${t.id}?section=tasks&tab=overview`}
+                    >
+                      <span>
+                        <strong>{t.title}</strong>
+                        <small>
+                          {a.person(t.assignee_id)} ·{" "}
+                          {t.parent_task_id ? "Subtask" : "Main task"}
+                          {a.data.tasks.some(
+                            (other) =>
+                              other.id !== t.id &&
+                              other.project_id === t.project_id &&
+                              other.title.trim().toLowerCase() ===
+                                t.title.trim().toLowerCase(),
+                          ) &&
+                            " · Same title as another task — compare details"}
+                        </small>
+                      </span>
+                      <PriorityBadge value={t.priority} />
+                      <StatusPill value={t.status} />
+                      <ArrowUpRight size={16} />
+                    </Link>
+                  ))}
+                {!a.data.tasks.some((t) => t.project_id === project.id) && (
+                  <EmptyState
+                    title="A fresh start"
+                    description="Add a main task to get this project moving."
+                  />
+                )}
+              </section>
+              <aside className="card">
+                <div className="section-heading">
+                  <h2>Project team</h2>
+                  {manager && (
+                    <button
+                      className="icon-button"
+                      aria-label="Add project members"
+                      onClick={() => setMembersOpen(true)}
+                    >
+                      <Plus size={18} />
+                    </button>
+                  )}
+                </div>
+                {people(project).map((name, i) => (
+                  <div className="team-row" key={i}>
+                    <Users size={16} />
+                    <span>{name}</span>
+                    {manager && (
+                      <button
+                        className="text-button danger"
+                        onClick={() =>
+                          a.open("remove_project_member", {
+                            project_id: project.id,
+                            user_id: a.data.memberships.filter(
+                              (m) => m.project_id === project.id && !m.left_at,
+                            )[i].user_id,
+                          })
+                        }
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                ))}
+                <hr />
+                <button
+                  className="button secondary full"
+                  onClick={() => setSection("history")}
+                >
+                  Progress & scope history
+                </button>
+                <button
+                  className="button secondary full"
+                  onClick={() => setSection("blockers")}
+                >
+                  View project blockers
+                </button>
+              </aside>
+            </div>
+          )}
+        </TabBar>
+        {task && (
+          <TaskDetails
+            task={task}
+            close={() =>
+              nav(`/projects/${project.id}?section=${section}`, {
+                replace: true,
+              })
+            }
+          />
+        )}
+        {taskId && !task && (
+          <EmptyState
+            title="Task unavailable"
+            description="It may have been archived or access changed."
+            action={<Link to={`/projects/${project.id}`}>Back to project</Link>}
+          />
+        )}
         <Modal
           open={membersOpen}
           onClose={() => setMembersOpen(false)}
@@ -365,7 +427,6 @@ export default function Projects() {
           <p>Give every initiative a clear home, owner, and next step.</p>
         </div>
         <div className="heading-actions">
-          <WorkflowMenu area="Projects" />
           {manager && (
             <button
               className="button primary"
@@ -514,11 +575,7 @@ export default function Projects() {
                       {p.name}
                     </Link>
                     <p>{p.description ?? "Ready for the next chapter."}</p>
-                    <div className="progress-line">
-                      <small>Task progress</small>
-                      <strong>{progress(p)}%</strong>
-                    </div>
-                    <progress max={100} value={progress(p)} />
+                    <ProgressCard projectIds={[p.id]} scope={p.name} />
                     <div className="project-card-footer">
                       <AvatarStack names={people(p)} />
                       <span>{dateLabel(p.target_end_date)}</span>

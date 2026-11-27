@@ -31,6 +31,9 @@ class Notification(Base):
         ForeignKey("background_jobs.id"),
     )
 
+    actor_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"))
+    blocker_id: Mapped[Optional[int]] = mapped_column(ForeignKey("blockers.id"), index=True)
+
     event_type: Mapped[str] = mapped_column(String(80))
     message: Mapped[str] = mapped_column(Text)
 
@@ -64,7 +67,7 @@ class Notification(Base):
         unique=True,
     )
 
-    recipient: Mapped["User"] = relationship()
+    recipient: Mapped["User"] = relationship(foreign_keys=[recipient_id])
     background_job: Mapped[Optional["BackgroundJob"]] = relationship()
     project: Mapped[Optional["Project"]] = relationship()
     task: Mapped[Optional["Task"]] = relationship()

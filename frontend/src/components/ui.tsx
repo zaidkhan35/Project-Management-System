@@ -105,7 +105,7 @@ export function EmptyState({
   action,
 }: {
   title: string;
-  description?: string;
+  description?: ReactNode;
   action?: ReactNode;
 }) {
   return (
@@ -291,6 +291,7 @@ export function Modal({
   title,
   description,
   children,
+  headerExtra,
   drawer = false,
   dirty = false,
   busy = false,
@@ -298,8 +299,9 @@ export function Modal({
   open: boolean;
   onClose: () => void;
   title: string;
-  description?: string;
+  description?: ReactNode;
   children: ReactNode;
+  headerExtra?: ReactNode;
   drawer?: boolean;
   dirty?: boolean;
   busy?: boolean;
@@ -340,6 +342,7 @@ export function Modal({
                 {description ??
                   "Choose the details below. Your changes are saved only when you confirm."}
               </Dialog.Description>
+              {headerExtra}
             </div>
             <button
               className="icon-button"

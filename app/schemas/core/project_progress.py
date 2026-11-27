@@ -26,4 +26,7 @@ class ProjectProgressOut(BaseModel):
         le=100,
     )
 
+    status_counts: dict[str, int] = Field(default_factory=dict)
+    blocked_task_ids: list[int] = Field(default_factory=list)
+
     latest_scope_event: Optional[ProjectScopeEventOut] = None

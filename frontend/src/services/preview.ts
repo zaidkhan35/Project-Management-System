@@ -177,7 +177,42 @@ export async function previewRequest(
       joined_at: day(-20) + "T08:00:00Z",
       left_at: null,
     }));
-  else if (p === "/users") result = samplePeople;
+  else if (p === "/employees/directory") {
+    const q = (url.searchParams.get("q") ?? "").toLowerCase(),
+      specialty = url.searchParams.get("specialty"),
+      level = url.searchParams.get("level");
+    const items = samplePeople
+      .map(({ id, full_name, role, seniority, specialty_id }) => ({
+        id,
+        full_name,
+        role,
+        seniority,
+        specialty_id,
+        specialty_name:
+          specialty_id === 1
+            ? "Frontend development"
+            : specialty_id === 2
+              ? "Product design"
+              : null,
+      }))
+      .filter(
+        (u) =>
+          (!q ||
+            `${u.full_name} ${u.specialty_name ?? ""}`
+              .toLowerCase()
+              .includes(q)) &&
+          (!specialty || String(u.specialty_id) === specialty) &&
+          (!level || u.seniority === level),
+      );
+    const limit = Number(url.searchParams.get("limit") ?? 20),
+      offset = Number(url.searchParams.get("offset") ?? 0);
+    return {
+      items: items.slice(offset, offset + limit),
+      total: items.length,
+      limit,
+      offset,
+    };
+  } else if (p === "/users") result = samplePeople;
   else if (p === "/specialties")
     result = [
       { id: 1, name: "Frontend development", is_active: true },
@@ -200,7 +235,12 @@ export async function previewRequest(
       user.role === "admin_manager"
         ? requirements
         : requirements.filter((r) => r.user_id === user.id);
-  else if (p === "/daily-reports/submitted") result = summaries;
+  else if (p === "/daily-reports/submitted")
+    result = summaries.filter(
+      (s) =>
+        !url.searchParams.get("employee_id") ||
+        String(s.employee_id) === url.searchParams.get("employee_id"),
+    );
   else if (/^\/daily-reports\/submitted\//.test(p))
     return {
       ...summaries.find((s) => s.revision_id === Number(p.split("/").pop())),
@@ -267,6 +307,8 @@ export async function previewRequest(
       main_task_count: 2,
       completed_main_task_count: 1,
       progress_percent: 65,
+      status_counts: {done:1,in_progress:1,blocked:0,todo:0},
+      blocked_task_ids: [],
       latest_scope_event: null,
     };
   else if (p.endsWith("/comments"))

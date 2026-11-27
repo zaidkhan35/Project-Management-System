@@ -1,3 +1,4 @@
+import { EmployeeDirectory } from "../components/EmployeeDirectory";
 import { useState } from "react";
 import { Mail, Plus, Users, UserCheck } from "lucide-react";
 import { useApp } from "../lib/context";
@@ -20,6 +21,7 @@ export default function Team() {
   const members = a.data.people.filter(
     (p) => !specialty || String(p.specialty_id) === specialty,
   );
+  if (!manager) return <EmployeeDirectory />;
   return (
     <>
       <div className="page-heading">

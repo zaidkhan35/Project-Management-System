@@ -1,0 +1,35 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> office-pms-frontend@1.0.0 test:browser
+> playwright test
+
+[WebServer] (node:152) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+[WebServer] (node:165) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 16 tests using 2 workers
+
+(node:183) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:184) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓   2 [mobile] › tests/browser/workspace.spec.ts:2:1 › screens render without overflow and theme persists (10.9s)
+  ✓   1 [desktop] › tests/browser/workspace.spec.ts:2:1 › screens render without overflow and theme persists (11.2s)
+  ✓   4 [desktop] › tests/browser/workspace.spec.ts:32:1 › task creation uses names and keyboard search (2.3s)
+  ✓   3 [mobile] › tests/browser/workspace.spec.ts:32:1 › task creation uses names and keyboard search (2.7s)
+  ✓   5 [desktop] › tests/browser/workspace.spec.ts:52:1 › reports check existence before offering generation (1.9s)
+  ✓   6 [mobile] › tests/browser/workspace.spec.ts:52:1 › reports check existence before offering generation (1.9s)
+  ✓   7 [desktop] › tests/browser/workspace.spec.ts:61:1 › task details keep discussion and history in context (2.2s)
+  ✓   8 [mobile] › tests/browser/workspace.spec.ts:61:1 › task details keep discussion and history in context (2.2s)
+  ✓   9 [desktop] › tests/browser/workspace.spec.ts:81:1 › employees see directory names without account controls (1.5s)
+  ✓  10 [mobile] › tests/browser/workspace.spec.ts:81:1 › employees see directory names without account controls (1.5s)
+  ✓  11 [desktop] › tests/browser/workspace.spec.ts:102:1 › junior report page has no senior or manager controls (1.3s)
+  ✓  12 [mobile] › tests/browser/workspace.spec.ts:102:1 › junior report page has no senior or manager controls (1.4s)
+  ✓  13 [desktop] › tests/browser/workspace.spec.ts:123:1 › project task routes preserve context and keyboard tabs (4.8s)
+  ✓  14 [mobile] › tests/browser/workspace.spec.ts:123:1 › project task routes preserve context and keyboard tabs (5.3s)
+  ✓  15 [desktop] › tests/browser/workspace.spec.ts:150:1 › notification bell opens an actionable center (2.0s)
+  ✓  16 [mobile] › tests/browser/workspace.spec.ts:150:1 › notification bell opens an actionable center (2.1s)
+
+  16 passed (29.3s)

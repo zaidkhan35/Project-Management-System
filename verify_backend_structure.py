@@ -21,6 +21,10 @@ from starlette.routing import Route, WebSocketRoute
 # Additional endpoints introduced after the original manifest.
 # The manifest remains the source for the original moved endpoints.
 ADDITIONAL_REQUIRED_ROUTES = {
+    ("PATCH", "/notifications/read-all"),
+    ("GET", "/blockers/responsible-for-me"),
+    ("GET", "/projects/{project_id}/scope-history"),
+    ("GET", "/employees/directory"),
     ("POST", "/auth/password-reset/request"),
     ("POST", "/auth/password-reset/confirm"),
     ("PUT", "/tasks/{task_id}/details"),

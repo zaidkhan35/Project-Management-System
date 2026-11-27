@@ -6,15 +6,20 @@ import type { Row } from "../services/types";
 export function WorkflowMenu({
   area,
   context = {},
+  names,
 }: {
   area: string;
   context?: Row;
+  names?: string[];
 }) {
   const a = useApp();
   const [open, setOpen] = useState(false),
     [q, setQ] = useState("");
   const list = a.operations.filter(
-    (o) => o.area === area && o.label.toLowerCase().includes(q.toLowerCase()),
+    (o) =>
+      o.area === area &&
+      (!names || names.includes(o.name)) &&
+      o.label.toLowerCase().includes(q.toLowerCase()),
   );
   return (
     <>

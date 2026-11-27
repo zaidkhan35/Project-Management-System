@@ -1,0 +1,17 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> office-pms-frontend@1.0.0 test
+> vitest run
+
+
+ RUN  v5.1.1 /workspace/scratch/bf271242ebe2/current-project/frontend
+
+
+ Test Files  6 passed (6)
+      Tests  39 passed (39)
+   Start at  20:40:24
+   Duration  18.70s (tests 78%, environment 14%, import 4%, setup 3%, transform 1%)
+
+    Isolate  6 workers spawned · ~528ms startup each (spawn + environment, per file)
+             at least ~2.64s faster with isolate: false — reuses workers across files instead of one per file
+

@@ -1,3 +1,5 @@
+import { BlockingOthers } from "../components/BlockingOthers";
+import { CompletionCard } from "../components/CompletionCard";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -112,22 +114,8 @@ export default function Dashboard() {
         />
       </div>
       <div className="dashboard-grid">
-        <section className="card">
-          <div className="section-heading">
-            <h2>Project progress</h2>
-            <Link to="/projects" className="text-button">
-              Explore <ArrowUpRight size={14} />
-            </Link>
-          </div>
-          <DonutChart
-            done={completed}
-            running={running}
-            pending={mains.length - completed - running}
-          />
-          <p className="card-footnote">
-            Completion across non-archived main tasks.
-          </p>
-        </section>
+        <CompletionCard />
+        <BlockingOthers />
         <section className="card today-card">
           <div className="section-heading">
             <h2>{date === today() ? "Today’s tasks" : dateLabel(date)}</h2>

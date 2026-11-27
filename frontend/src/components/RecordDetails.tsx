@@ -26,13 +26,22 @@ export function RecordDetails({ value }: { value: any }) {
     assignee_id: a.person(r.assignee_id),
     reviewer_id: a.person(r.reviewer_id),
     author_id: a.person(r.author_id),
+    new_assignee: a.person(r.new_assignee),
+    changed_by: a.person(r.changed_by),
+    submitted_by: a.person(r.submitted_by),
     responsible_user_id: a.person(r.responsible_user_id),
   };
   return (
     <article className="record-detail">
       <dl>
         {Object.entries(r)
-          .filter(([k]) => k !== "id" && !k.endsWith("_id") && k !== "token")
+          .filter(
+            ([k]) =>
+              k !== "id" &&
+              !k.endsWith("_id") &&
+              k !== "token" &&
+              !["new_assignee", "changed_by", "submitted_by"].includes(k),
+          )
           .map(([k, v]) => (
             <div key={k}>
               <dt>{human(k)}</dt>

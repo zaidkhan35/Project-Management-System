@@ -1,3 +1,4 @@
+import { reportTaskChoices } from "./reportEligibility";
 import { all, pooled, request } from "./api";
 import { dateLabel, human } from "../lib/utils";
 import type { Choice, Operation, Row, Workspace } from "./types";
@@ -28,19 +29,16 @@ export async function choicesFor(
     field === "task_id" &&
     ["create_daily_report_draft", "add_my_draft_entry"].includes(op.name)
   ) {
-    const mains = (
-      await pooled(w.projects, (p) =>
-        all(`/projects/${p.id}/tasks?include_archived=true`, signal),
-      )
-    ).flat();
-    const children = (
-      await pooled(mains, (t) =>
-        all(`/tasks/${t.id}/subtasks?include_archived=true`, signal),
-      )
-    ).flat();
-    return [...mains, ...children].map((t) =>
-      option(t, t.title, w.projects.find((p) => p.id === t.project_id)?.name),
-    );
+    let day = v.work_date ?? v.__work_date;
+    if (!day && v.requirement_id) {
+      const reqs = await all("/report-requirements", signal);
+      day = reqs.find((r) => r.id === Number(v.requirement_id))?.work_date;
+    }
+    if (!day)
+      throw new Error(
+        "Open your report from Reports and select a reporting date first.",
+      );
+    return reportTaskChoices(w, day, signal);
   }
   if (["task_id", "parent_task_id"].includes(field))
     return w.tasks
@@ -67,7 +65,9 @@ export async function choicesFor(
       return [];
     let people = w.people;
     if (!["user_id", "employee_id", "expected_reviewer_id"].includes(field))
-      people = people.filter((p) => p.is_active && p.role === "employee");
+      people = people.filter(
+        (p) => p.is_active !== false && p.role === "employee",
+      );
     if (field.includes("reviewer"))
       people = people.filter((p) => p.seniority === "senior");
     if (field === "assignee_id" && op.name === "create_main_task")
@@ -153,7 +153,11 @@ export async function choicesFor(
     }
     let summaries = await all("/daily-reports/submitted", signal);
     if (field === "junior_entry_id")
-      summaries = summaries.filter((r) => r.report_type === "junior_update");
+      summaries = summaries.filter(
+        (r) =>
+          r.report_type === "junior_update" &&
+          (!v.__work_date || r.work_date === v.__work_date),
+      );
     if (
       (field === "revision_id" || field === "senior_revision_id") &&
       op.name !== "get_submitted_report" &&

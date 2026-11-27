@@ -1,3 +1,4 @@
+import { useNavigate } from "react-router-dom";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm, Controller } from "react-hook-form";
 import { useQuery } from "@tanstack/react-query";
@@ -36,6 +37,9 @@ function NamedPicker({
       values.task_id,
       values.user_id,
       values.revision_id,
+      values.requirement_id,
+      values.work_date,
+      values.__work_date,
       a.data.user.id,
     ],
     queryFn: ({ signal }) =>
@@ -74,9 +78,21 @@ function NamedPicker({
         onCreate={create}
         createLabel={`Create ${name === "project_id" ? "project" : "specialty"}`}
       />
+      {query.error && (
+        <button
+          type="button"
+          className="text-button"
+          onClick={() => query.refetch()}
+        >
+          Retry loading choices
+        </button>
+      )}
       {!query.isPending && !query.data?.length && !query.error && (
         <small className="notice">
           No available {human(name.replace(/_id$/, "")).toLowerCase()} options.
+          {name === "task_id" && /report|draft_entry/.test(operation.name)
+            ? " No eligible active tasks were found at this reporting date’s ownership checkpoint. Check the date or ask your manager to verify assignment history. Archived historical work needs a backend eligibility source."
+            : ""}
           {!a.data.directoryAvailable &&
           /assignee|reviewer|replacement|responsible/.test(name)
             ? " The API does not expose an employee directory to your role. A manager can perform the assignment; preview mode contains sample choices."
@@ -318,6 +334,7 @@ export function ActionDrawer({
 }) {
   const a = useApp();
   const toast = useToast();
+  const navigate = useNavigate();
   const saving = useRef(false);
   const [busy, setBusy] = useState(false),
     [result, setResult] = useState<any>(),
@@ -353,6 +370,34 @@ export function ActionDrawer({
   }, [operation.key]);
   const form = useForm<Row>({ defaultValues: initial, mode: "onChange" });
   const values = form.watch();
+  const creatingReport = operation.name === "create_daily_report_draft";
+  const requirementId = values.params?.requirement_id ?? context.requirement_id;
+  const existing = useQuery({
+    queryKey: ["existing-report-check", a.data.user.id, requirementId],
+    enabled: creatingReport && !!requirementId,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      try {
+        return await request(
+          `/daily-reports/requirements/${requirementId}`,
+          "GET",
+          undefined,
+          signal,
+        );
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return null;
+        throw e;
+      }
+    },
+  });
+  const openExisting = () => {
+    close();
+    a.refresh();
+    navigate(
+      `/reports${context.__work_date ? `?date=${context.__work_date}` : ""}`,
+    );
+  };
+
   function prepare(v: Row) {
     let path = operation.path;
     const query = new URLSearchParams();
@@ -391,6 +436,36 @@ export function ActionDrawer({
     try {
       const p = prepare(v);
       setBusy(true);
+      if (creatingReport) {
+        const check = await existing.refetch();
+        if (check.error) throw check.error;
+        if (check.data) return;
+      }
+      if (creatingReport || operation.name === "add_my_draft_entry") {
+        const entries = creatingReport ? (p.body?.entries ?? []) : [p.body];
+        const selectedTasks = entries.filter((e: Row) => e.task_id);
+        if (selectedTasks.length) {
+          const eligible = await choicesFor(
+            "task_id",
+            { ...context, ...v.params, ...v.body },
+            a.data,
+            operation,
+          );
+          if (
+            selectedTasks.some(
+              (e: Row) => !eligible.some((o) => o.value === String(e.task_id)),
+            )
+          )
+            throw new Error(
+              "An assignment changed or is unavailable for this reporting day. Reopen the task picker and choose eligible work.",
+            );
+        }
+      }
+      if (
+        operation.method === "DELETE" &&
+        !window.confirm("Remove this record? This cannot be undone here.")
+      )
+        return;
       const data =
         operation.method === "GET" &&
         operation.parameters.some((x) => x.name === "offset")
@@ -407,6 +482,13 @@ export function ActionDrawer({
         );
       }
     } catch (e) {
+      if (creatingReport && e instanceof ApiError && e.status === 409) {
+        const check = await existing.refetch();
+        if (check.data) {
+          setError("");
+          return;
+        }
+      }
       setError(errorText(e));
       if (e instanceof ApiError)
         for (const [k, v] of Object.entries(e.fields))
@@ -435,7 +517,27 @@ export function ActionDrawer({
           <RecordDetails value={context.__preview} />
         </section>
       )}
-      <form onSubmit={form.handleSubmit(execute)}>
+      {creatingReport && existing.data && (
+        <section className="notice">
+          <h3>You already have a report for this day</h3>
+          <p>
+            One daily report contains all your work updates. Continue the
+            existing draft or view its submitted version.
+          </p>
+          <button className="button primary" onClick={openExisting}>
+            {existing.data.revision?.submitted_at
+              ? "View submitted report"
+              : "Continue draft"}
+          </button>
+        </section>
+      )}
+      {creatingReport && existing.error && (
+        <ErrorState error={existing.error} retry={() => existing.refetch()} />
+      )}
+      <form
+        hidden={creatingReport && !!existing.data}
+        onSubmit={form.handleSubmit(execute)}
+      >
         <fieldset disabled={busy}>
           {params
             .filter((p) => context[p.name] === undefined)
@@ -485,7 +587,12 @@ export function ActionDrawer({
               {validation.error.issues[0].message}
             </p>
           )}
-          {error && <ErrorState error={error} />}
+          {error && (
+            <p role="alert" className="field-error">
+              {error} Your input is preserved. Review it and try again, or
+              cancel to return.
+            </p>
+          )}
           <div className="drawer-actions">
             <button
               type="button"
@@ -503,7 +610,16 @@ export function ActionDrawer({
             </button>
             <button
               className="button primary"
-              disabled={busy || !validation.success}
+              disabled={
+                busy ||
+                !validation.success ||
+                (creatingReport &&
+                  (!requirementId ||
+                    existing.isPending ||
+                    existing.isFetching ||
+                    !!existing.error ||
+                    !!existing.data))
+              }
             >
               {busy ? <Spinner /> : null}
               {operation.method === "GET"
@@ -515,6 +631,11 @@ export function ActionDrawer({
           </div>
         </fieldset>
       </form>
+      {creatingReport && result && (
+        <button className="button primary" onClick={openExisting}>
+          Continue draft in My reports
+        </button>
+      )}
       {result !== undefined && (
         <section className="result-section">
           <h3>

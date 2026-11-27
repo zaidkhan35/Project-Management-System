@@ -1,3 +1,4 @@
+import { NotificationBell } from "./NotificationBell";
 import { useEffect, useState } from "react";
 import {
   Link,
@@ -8,7 +9,6 @@ import {
 } from "react-router-dom";
 import { Command } from "cmdk";
 import {
-  Bell,
   CalendarDays,
   ChevronDown,
   ChevronLeft,
@@ -33,7 +33,7 @@ import {
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useApp } from "../lib/context";
-import { all, previewMode } from "../services/api";
+import { all, previewMode, request } from "../services/api";
 import { remember, storage, today } from "../lib/utils";
 import { Avatar, Modal, useToast } from "./ui";
 const nav = [
@@ -63,14 +63,15 @@ export default function AppShell({
     [command, setCommand] = useState(false),
     [profile, setProfile] = useState(false),
     [workspace, setWorkspace] = useState(false);
+  const unreadQuery = useQuery({
+    queryKey: ["notification-count", a.data.user.id],
+    queryFn: () => request("/notifications/unread-count"),
+    refetchInterval: 30000,
+  });
+  const unread = unreadQuery.data?.unread_count ?? 0;
   const [recent, setRecent] = useState<string[]>(
     storage(`orbit-recent:${a.data.user.id}`, []),
   );
-  const notifications = useQuery({
-    queryKey: ["notifications", a.data.user.id],
-    queryFn: ({ signal }) => all("/notifications", signal),
-  });
-  const unread = notifications.data?.filter((n) => !n.read_at).length ?? 0;
   useEffect(() => {
     function handle(e: KeyboardEvent) {
       const target = e.target as HTMLElement;
@@ -104,7 +105,13 @@ export default function AppShell({
     { name: "New project", action: "create_project" },
     { name: "Create task", action: "create_main_task" },
     { name: "Invite teammate", action: "create_account_invitation" },
-    { name: "Write my report", path: "/reports" },
+    {
+      name:
+        a.data.user.role === "admin_manager"
+          ? "Reporting controls"
+          : "Open my report",
+      path: "/reports",
+    },
     { name: "Request leave", action: "create_leave_request" },
   ].filter(
     (item) => !item.action || a.operations.some((o) => o.name === item.action),
@@ -170,13 +177,25 @@ export default function AppShell({
           .filter((p) => p.status === "active")
           .slice(0, 4)
           .map((p, i) => (
-            <details key={p.id}>
+            <details
+              key={p.id}
+              open={
+                location.pathname.startsWith(`/projects/${p.id}/`) ||
+                location.pathname === `/projects/${p.id}`
+              }
+              className={
+                location.pathname === `/projects/${p.id}` ||
+                location.pathname.startsWith(`/projects/${p.id}/`)
+                  ? "active-project"
+                  : ""
+              }
+            >
               <summary>
                 <i className={`project-dot color-${i % 4}`} />
                 <span>{p.name}</span>
               </summary>
               <Link to={`/projects/${p.id}`}>Overview</Link>
-              <Link to={`/tasks?project=${p.id}`}>Tasks</Link>
+              <Link to={`/projects/${p.id}?section=tasks`}>Tasks</Link>
             </details>
           ))}
       </div>
@@ -267,14 +286,7 @@ export default function AppShell({
             >
               {theme === "dark" ? <Sun size={19} /> : <Moon size={19} />}
             </button>
-            <Link
-              className="icon-button bell"
-              aria-label={`Notifications, ${unread} unread`}
-              to="/inbox"
-            >
-              <Bell size={20} />
-              {unread > 0 && <i />}
-            </Link>
+            <NotificationBell />
             <button
               className="unstyled"
               onClick={() => setProfile(true)}

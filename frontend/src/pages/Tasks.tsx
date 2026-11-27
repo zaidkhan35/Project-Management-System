@@ -1,3 +1,6 @@
+import { useResponsibleBlockers } from "../services/notifications";
+import { useProgress, aggregateProgress } from "../services/progress";
+import { TaskDetails } from "../components/TaskDetails";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -12,6 +15,7 @@ import { useApp } from "../lib/context";
 import { dateLabel, overdue, errorText } from "../lib/utils";
 import { request, previewMode } from "../services/api";
 import {
+  EmptyState,
   Avatar,
   Combobox,
   Drawer,
@@ -28,9 +32,21 @@ export default function Tasks() {
   const a = useApp(),
     toast = useToast();
   const [params, setParams] = useSearchParams();
-  const [project, setProject] = useState(params.get("project") ?? ""),
-    [status, setStatus] = useState(""),
-    [mine, setMine] = useState(a.data.user.role === "employee");
+  const project = params.get("project") ?? "",
+    status = params.get("status") ?? "";
+  const mine = params.has("mine")
+    ? params.get("mine") === "true"
+    : a.data.user.role === "employee";
+  const filter = (key: string, value: string) =>
+    setParams((old) => {
+      const next = new URLSearchParams(old);
+      if (value) next.set(key, value);
+      else next.delete(key);
+      return next;
+    });
+  const setProject = (value: string) => filter("project", value),
+    setStatus = (value: string) => filter("status", value),
+    setMine = (value: boolean) => filter("mine", String(value));
   const [bulk, setBulk] = useState<Row[]>([]),
     [reason, setReason] = useState(""),
     [busy, setBusy] = useState(false),
@@ -38,18 +54,26 @@ export default function Tasks() {
   const selected = a.data.tasks.find(
     (t) => t.id === Number(params.get("task")),
   );
+  const responsible = useResponsibleBlockers();
+  const progressQuery = useProgress(
+    a.data.projects.filter((p) => p.status !== "archived").map((p) => p.id),
+  );
+  const blockedIds = aggregateProgress(progressQuery.data ?? []).blockedIds;
   const tasks = a.data.tasks.filter(
     (t) =>
+      (params.get("blocked") !== "true" || blockedIds.includes(t.id)) &&
+      (params.get("main") !== "true" || !t.parent_task_id) &&
       (!project || String(t.project_id) === project) &&
       (!status || t.status === status) &&
       (!mine || t.assignee_id === a.data.user.id),
   );
   const manager = a.data.user.role === "admin_manager";
   const choose = (t: Task) =>
-    setParams({ task: String(t.id), ...(project ? { project } : {}) });
-  useEffect(() => {
-    setProject(params.get("project") ?? "");
-  }, [params.get("project")]);
+    setParams((old) => {
+      const next = new URLSearchParams(old);
+      next.set("task", String(t.id));
+      return next;
+    });
   async function archive() {
     setBusy(true);
     setFailure("");
@@ -74,6 +98,28 @@ export default function Tasks() {
   }
   return (
     <>
+      {params.has("task") && !selected && (
+        <EmptyState
+          title="Task unavailable"
+          description="This task may be archived or no longer available to your account."
+          action={
+            <button
+              className="button secondary"
+              onClick={() =>
+                setParams((old) => {
+                  const next = new URLSearchParams(old);
+                  next.delete("task");
+                  next.delete("tab");
+                  next.delete("blocker");
+                  return next;
+                })
+              }
+            >
+              Back to available tasks
+            </button>
+          }
+        />
+      )}
       <div className="page-heading">
         <div>
           <span className="eyebrow">Make space for meaningful work</span>
@@ -81,7 +127,6 @@ export default function Tasks() {
           <p>Plan, focus, and move your work forward.</p>
         </div>
         <div className="heading-actions">
-          <WorkflowMenu area="Tasks" />
           {manager && (
             <button
               className="button primary"
@@ -125,6 +170,22 @@ export default function Tasks() {
         />
       </div>
       <section className="card">
+        {params.get("main") === "true" && (
+          <p className="notice">
+            Showing non-archived main tasks, matching the dashboard completion
+            scope.{" "}
+            <button
+              className="text-button"
+              onClick={() => {
+                const next = new URLSearchParams(params);
+                next.delete("main");
+                setParams(next);
+              }}
+            >
+              Include subtasks
+            </button>
+          </p>
+        )}
         <div className="filter-row">
           <Combobox
             label="Project"
@@ -195,6 +256,13 @@ export default function Tasks() {
                   onClick={() => choose(row.original as Task)}
                 >
                   <strong>{row.original.title}</strong>
+                  {row.original.assignee_id === a.data.user.id &&
+                    !!responsible.data?.length && (
+                      <small className="blocking-signal">
+                        You are responsible for {responsible.data.length} open
+                        blocker{responsible.data.length === 1 ? "" : "s"}
+                      </small>
+                    )}
                   <small>
                     {row.original.parent_task_id ? "Subtask" : "Main task"} ·{" "}
                     {row.original.progress_percent}% complete
@@ -275,167 +343,15 @@ export default function Tasks() {
         />
       </section>
       {selected && (
-        <Drawer
-          open
-          onClose={() => {
-            params.delete("task");
-            setParams(params);
+        <TaskDetails
+          task={selected}
+          close={() => {
+            const next = new URLSearchParams(params);
+            next.delete("task");
+            next.delete("tab");
+            setParams(next);
           }}
-          title={selected.title}
-          description={a.project(selected.project_id)}
-        >
-          <div className="detail-meta">
-            <StatusPill value={selected.status} />
-            <PriorityBadge value={selected.priority} />
-            <span>{dateLabel(selected.due_at)}</span>
-          </div>
-          <p>{selected.description ?? "No description yet."}</p>
-          <div className="assignee-card">
-            <Avatar name={a.person(selected.assignee_id)} />
-            <div>
-              <small>Assigned to</small>
-              <strong>{a.person(selected.assignee_id)}</strong>
-            </div>
-          </div>
-          <div className="progress-line">
-            <span>Progress</span>
-            <strong>{selected.progress_percent}%</strong>
-          </div>
-          <progress max={100} value={selected.progress_percent} />
-          <div className="action-grid">
-            {selected.assignee_id === a.data.user.id && (
-              <>
-                <button
-                  className="button secondary"
-                  onClick={() =>
-                    a.open(
-                      "update_task_progress",
-                      { task_id: selected.id },
-                      { progress_percent: selected.progress_percent },
-                    )
-                  }
-                >
-                  Update progress
-                </button>
-                <button
-                  className="button primary"
-                  disabled={
-                    selected.progress_percent !== 100 ||
-                    selected.status === "done" ||
-                    selected.status === "in_review"
-                  }
-                  onClick={() =>
-                    a.open("submit_task", { task_id: selected.id })
-                  }
-                >
-                  Submit for completion
-                </button>
-              </>
-            )}
-            {a.data.user.seniority === "senior" &&
-              !selected.parent_task_id &&
-              selected.assignee_id === a.data.user.id && (
-                <button
-                  className="button secondary"
-                  onClick={() =>
-                    a.open("create_subtask", { parent_task_id: selected.id })
-                  }
-                >
-                  Add subtask
-                </button>
-              )}
-            {manager && (
-              <>
-                <button
-                  className="button secondary"
-                  onClick={() =>
-                    a.open(
-                      "update_task_details",
-                      { task_id: selected.id },
-                      selected,
-                    )
-                  }
-                >
-                  Edit details
-                </button>
-                <button
-                  className="button secondary"
-                  onClick={() =>
-                    a.open("reassign_task", { task_id: selected.id })
-                  }
-                >
-                  Reassign task
-                </button>
-                {selected.parent_task_id && (
-                  <button
-                    className="button secondary"
-                    onClick={() =>
-                      a.open("change_subtask_reviewer", {
-                        task_id: selected.id,
-                      })
-                    }
-                  >
-                    Change reviewer
-                  </button>
-                )}
-              </>
-            )}
-            <button
-              className="button secondary"
-              onClick={() =>
-                a.open("get_task_submission_history", { task_id: selected.id })
-              }
-            >
-              Submissions & feedback
-            </button>
-            <button
-              className="button secondary"
-              onClick={() =>
-                a.open("get_task_progress_history", { task_id: selected.id })
-              }
-            >
-              Progress history
-            </button>
-            <button
-              className="button secondary"
-              onClick={() =>
-                a.open("list_task_comments", { task_id: selected.id })
-              }
-            >
-              Read comments
-            </button>
-            <button
-              className="button secondary"
-              onClick={() =>
-                a.open("create_task_comment", { task_id: selected.id })
-              }
-            >
-              Add comment
-            </button>
-            <button
-              className="button secondary"
-              onClick={() =>
-                a.open("create_task_blocker", { task_id: selected.id })
-              }
-            >
-              Report blocker
-            </button>
-            {manager && (
-              <button
-                className="button danger secondary"
-                onClick={() =>
-                  a.open("archive_task_endpoint", { task_id: selected.id })
-                }
-              >
-                Archive task
-              </button>
-            )}
-          </div>
-          <p className="notice">
-            Task status follows progress, submission and review. Completing a
-            checkbox does not bypass approval.
-          </p>
-        </Drawer>
+        />
       )}
       <Modal
         open={bulk.length > 0}

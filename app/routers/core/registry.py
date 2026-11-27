@@ -1,6 +1,7 @@
 """All router registration in one place. Include each router once."""
 
 from fastapi import FastAPI
+from app.routers.employee_directory import router as employee_directory_router
 
 from app.routers.holidays import router as holidays_router
 from app.routers.leaves import router as leaves_router
@@ -48,6 +49,7 @@ from app.routers.task_archive import router as task_archive_router
 
 
 def register_routers(app: FastAPI) -> None:
+    app.include_router(employee_directory_router)
     app.include_router(holidays_router)
     app.include_router(leaves_router)
     app.include_router(task_coverage_router)

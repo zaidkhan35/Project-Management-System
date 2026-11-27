@@ -16,6 +16,7 @@ from app.schemas.core.blockers import BlockerResolve
 from app.schemas.core.blockers import BlockerReassign
 from app.services.core.discussion_access import get_project_for_comments
 from app.services.core.discussion_access import get_task_for_comments
+from app.services.blocker_notifications import emit_blocker_notifications
 import logging
 
 logger = logging.getLogger(__name__)
@@ -192,6 +193,7 @@ def create_task_blocker(*, task_id: int, data: BlockerCreate, response: Response
 
         result = BlockerOut.model_validate(blocker)
 
+        emit_blocker_notifications(db, blocker, current_user, "blocker_created", project_id)
         db.commit()
 
     except SQLAlchemyError:
@@ -393,6 +395,7 @@ def resolve_blocker(*, blocker_id: int, data: BlockerResolve, response: Response
 
         result = BlockerOut.model_validate(blocker)
 
+        emit_blocker_notifications(db, blocker, current_user, "blocker_resolved", project_id)
         db.commit()
 
     except SQLAlchemyError:
@@ -607,6 +610,7 @@ def create_project_blocker(*, project_id: int, data: BlockerCreate, response: Re
 
         result = BlockerOut.model_validate(blocker)
 
+        emit_blocker_notifications(db, blocker, current_manager, "blocker_created", project_id)
         db.commit()
 
     except SQLAlchemyError:

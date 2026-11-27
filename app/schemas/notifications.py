@@ -14,6 +14,8 @@ class NotificationOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    actor_id: int | None = None
+    blocker_id: int | None = None
     event_type: str
     message: str
 

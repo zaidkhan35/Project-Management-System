@@ -131,3 +131,18 @@ def mark_notification_read(
     response.headers["Cache-Control"] = "no-store"
 
     return result
+
+@router.patch("/read-all", response_model=NotificationUnreadCountOut, dependencies=[Depends(require_write_header)])
+def mark_all_notifications_read(response: Response, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from datetime import datetime, timezone
+    from sqlalchemy import update
+    from sqlalchemy.exc import SQLAlchemyError
+    from model import Notification
+    try:
+        db.execute(update(Notification).where(Notification.recipient_id == current_user.id, Notification.read_at.is_(None)).values(read_at=datetime.now(timezone.utc)))
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(503, "Could not mark notifications as read. Please retry.")
+    response.headers["Cache-Control"] = "no-store"
+    return NotificationUnreadCountOut(unread_count=0)

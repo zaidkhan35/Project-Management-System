@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from model import Project, User, Task, TaskStatus, ProjectScopeEvent, TaskProgressUpdate
 from app.schemas.core.project_progress import ProjectProgressOut
 from app.schemas.core.project_progress import ProjectScopeEventOut
+from model import Blocker, BlockerStatus
 import logging
 
 logger = logging.getLogger(__name__)
@@ -122,7 +123,16 @@ def get_project_progress(*, project_id: int, response: Response, current_user: U
                 latest_scope_event
             )
 
+        blocked_ids = list(db.scalars(select(Blocker.task_id).where(
+            Blocker.task_id.in_([row[0] for row in rows]), Blocker.status == BlockerStatus.open
+        ).distinct()).all())
+        counts = {"done": 0, "in_progress": 0, "blocked": 0, "todo": 0}
+        for task_id, task_status, _ in rows:
+            category = "done" if task_status == TaskStatus.done else "blocked" if task_id in blocked_ids else "in_progress" if task_status in (TaskStatus.in_progress, TaskStatus.in_review) else "todo"
+            counts[category] += 1
         result = ProjectProgressOut(
+            status_counts=counts,
+            blocked_task_ids=blocked_ids,
             project_id=project_id,
             main_task_count=main_task_count,
             completed_main_task_count=completed_count,

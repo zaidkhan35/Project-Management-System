@@ -140,6 +140,35 @@ function Application() {
     );
   const operations = catalog(spec.data).filter((op) => canUse(op, user.data!));
   function open(name: string, context: Row = {}, prefill: Row = {}) {
+    if (name === "get_project_progress") {
+      navigate(
+        context.project_id
+          ? `/projects/${context.project_id}?section=history`
+          : "/projects",
+      );
+      return;
+    }
+    if (
+      [
+        "get_task_assignment_history",
+        "get_task_progress_history",
+        "get_task_submission_history",
+      ].includes(name)
+    ) {
+      const task = data.data?.tasks.find(
+        (t) => t.id === Number(context.task_id),
+      );
+      navigate(
+        task
+          ? `/projects/${task.project_id}/tasks/${task.id}?tab=history`
+          : "/tasks",
+      );
+      return;
+    }
+    if (name === "create_daily_report_draft" && !context.requirement_id) {
+      navigate("/reports");
+      return;
+    }
     const op = operations.find((o) => o.name === name);
     if (!op) {
       toast(
@@ -175,7 +204,7 @@ function Application() {
     person: (id?: number) =>
       id
         ? (data.data!.people.find((p) => p.id === id)?.full_name ??
-          "Name unavailable to this account")
+          "Unknown user")
         : "Unassigned",
     project: (id?: number) =>
       id
@@ -205,7 +234,7 @@ function Application() {
           <Route index element={<Dashboard />} />
           <Route path="tasks" element={<Tasks />} />
           <Route path="projects" element={<Projects />} />
-          <Route path="projects/:projectId" element={<Projects />} />
+          <Route path="projects/:projectId/*" element={<Projects />} />
           <Route path="team" element={<Team />} />
           <Route path="reports" element={<Reports />} />
           <Route path="calendar" element={<CalendarPage />} />
